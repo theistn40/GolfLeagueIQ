@@ -1,0 +1,93 @@
+# GolfLeagueIQ
+
+Golf league, group & competition management, built from the architecture in `GolfLeagueIQ.txt`
+(Revision 2). It is a Python/FastAPI backend with a mobile-first web app (installable PWA).
+
+## Quick start (Windows / PyCharm)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m golfleagueiq.seed --play   # demo league: 48 golfers, a scored Dogfight round
+.\.venv\Scripts\python.exe main.py                       # http://127.0.0.1:8000  (API docs: /docs)
+.\.venv\Scripts\python.exe -m pytest                     # 30 tests
+```
+
+Demo sign-in IDs: `1` League Administrator, `2` GolfLeagueIQ Super Administrator, `3` a player.
+In development, the caller is identified by the `X-User-Id` header. Set `AUTH_MODE=supabase` and
+`SUPABASE_JWT_SECRET` for real auth.
+
+## Administrators
+
+| Who | Can do |
+|---|---|
+| **GolfLeagueIQ Super Administrator** | Everything in every league. *Administration* tab: create leagues, appoint/remove League Administrators, search all golfers, delete accounts without history |
+| **League Administrator** (appointed by the Super Administrator) | In their league: add, edit and remove players; assign handicaps and quotas; upload rosters; email players; set up, change and delete playing dates and recurring schedules; rules; league day |
+| Player | Own profile; sees other players' names and handicaps, but **not their email or phone** |
+
+The first Super Administrator is created on the server (never through the API):
+
+```powershell
+.\.venv\Scripts\python.exe -m golfleagueiq.manage make-superadmin you@example.com First Last
+.\.venv\Scripts\python.exe -m golfleagueiq.manage list-superadmins
+```
+
+**Email:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` to send directly
+(BCC). Without SMTP, the message is saved as an in-app notice and the administrator gets an
+"Open in email app" link with the addresses in BCC.
+
+> **This machine:** Windows Application Control blocks SQLAlchemy's compiled DLLs. SQLAlchemy was
+> reinstalled as pure Python. If you reinstall it, run this first:
+> `$env:DISABLE_SQLALCHEMY_CEXT="1"; pip install --force-reinstall --no-binary sqlalchemy sqlalchemy`
+
+## Layout
+
+| Path | Architecture section |
+|---|---|
+| `golfleagueiq/engine/` | **Master Golf Scoring Engine** (§16). Pure Python with no database. |
+| `engine/handicap.py` | Course and playing handicap (WHS), stroke allocation by stroke index, plus handicaps, 9 holes (§5) |
+| `engine/dogfight.py` | Configurable hole points, gross or net, double-compensation warning (§7) |
+| `engine/quota.py` | Quota methods: manual, fixed, handicap-based, rolling and season average, performance, plus max adjustment and min/max limits (§7) |
+| `engine/skins.py` | Full-field skins: minimum qualifying score, ties cut, carryover, weighting, net stroke cap, provisional holes, hole-in-one (§9) |
+| `engine/payouts.py` | Integer-cent prize pools: percent or fixed payouts, ties, unequal divisions, deductions, reconciliation (§8) |
+| `engine/divisions.py` | Range divisions and equal-size auto flights (§6) |
+| `engine/competitions.py` | Plug-in game registry: gross, net, Dogfight, Stableford, best ball, match play (§16) |
+| `engine/pairings.py` | Random, similar or balanced groups; tee times or shotgun (with A/B groups) |
+| `engine/statistics.py` | Personal statistics and season standings: min rounds, dropped rounds (§12–13) |
+| `engine/calendar.py` | Conflict detection, recurring dates, `.ics` export for Apple, Google and Outlook (§3) |
+| `golfleagueiq/models.py` | Multi-tenant database (§18). Money is stored in cents, rules are snapshotted per event, day-of-play values are frozen. |
+| `golfleagueiq/services/league_day.py` | The 12-step league day workflow (§10) |
+| `golfleagueiq/fileio/` | **Player and handicap import/export: .csv, .xlsx, .txt, .pdf** |
+| `golfleagueiq/security.py` | Roles and capabilities, tenant isolation, Supabase JWT, audit log (§19) |
+| `golfleagueiq/api/` | REST API (FastAPI) |
+| `golfleagueiq/web/` | Mobile-first PWA: dashboard, roster, league day, live scoring, leaderboards, rules |
+| `supabase/rls_policies.sql` | PostgreSQL Row Level Security for direct Supabase access |
+
+## Player and handicap import/export
+
+- **Initial setup:** On the Roster screen, choose *Add & update players*, then **Preview** and **Apply**.
+  Existing golfers are matched by GHIN number, then email, then name. A golfer who already plays
+  in another league joins this one with the same universal profile.
+- **Maintenance:** Choose *Update handicaps & quotas only*. The file needs only `GHIN` (or a name)
+  and `Handicap Index` and/or `Quota`.
+- Headers are matched flexibly: `First Name`/`Last Name` or `Name` ("Last, First" also works),
+  `GHIN #`, `Handicap Index`/`HI`/`Index` (`+2.1` = plus handicap), `League Handicap`, `Quota`,
+  `Division`, `Email`, `Phone`.
+- PDF import reads text positions with pypdfium2, so empty cells stay in the right columns.
+  Every export (PDF, XLSX, CSV, TXT) can be imported again.
+- Download a template from the Roster screen or from `GET /api/organizations/{id}/roster/template`.
+
+## League day API flow
+
+`POST /api/organizations/{org}/events` → `POST /api/events/{id}/registrations` → `/lock` →
+`/flights` (optional) → `/pairings` → `/start` → `PUT /scores` (batch, idempotent, offline-safe) →
+`GET /leaderboard` → `/calculate` → `/approve` → `/close` (statistics, quota adjustments, treasurer records).
+Reports: `GET /api/events/{id}/reports/{registrations|pairings|results|skins|payouts}?format=pdf|xlsx|csv|txt`.
+
+## Not yet built (needs commercial agreements or later phases)
+
+- **GHIN integration:** a USGA license is required. Handicaps come from import or manual entry for now.
+- **Licensed course database load:** courses are added with `POST /api/courses`.
+- **Stripe subscriptions:** plan limits are enforced, but billing is not connected.
+- **Money is accounting only.** GolfLeagueIQ never holds or moves player funds (§14 compliance note).
+- React/TypeScript and React Native front ends, Supabase Realtime push (leaderboards poll every 15 seconds),
+  email/SMS delivery, and Alembic migrations (tables are created automatically at startup).

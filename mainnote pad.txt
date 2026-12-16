@@ -1,0 +1,1085 @@
+GolfLeagueIQ
+
+# **GolfLeagueIQ**
+
+## **Revised Commercial SaaS Software Architecture — Revision 2**
+
+The revised GolfLeagueIQ architecture will incorporate comprehensive golf league and independent golf group management, multiple-league participation, consolidated playing schedules, live scoring, handicap management, flighted competitions, Dogfight points competitions, cash game accounting, skins and automated payout calculations.
+
+The program should accommodate casual golf groups as well as highly competitive leagues with up to **200 registered golfers per organization**, with the ability to expand beyond that capacity.
+
+All competition rules, point values, entry fees, divisions and payout arrangements should be configurable by the league administrator rather than hard-coded into the software.
+
+## **1. Main software modules**
+
+# **GolfLeagueIQ**
+
+Golf League, Group & Competition Management
+
+MODULE 01
+
+Home Dashboard
+
+MODULE 02
+
+League & Group Management
+
+MODULE 03
+
+Master Golfer Roster
+
+MODULE 04
+
+Golf Course Database
+
+MODULE 05
+
+Master Playing Calendar
+
+MODULE 06
+
+GHIN & Handicaps
+
+MODULE 07
+
+Event Registration
+
+MODULE 08
+
+Divisions & Flights
+
+MODULE 09
+
+Pairings & Tee Times
+
+MODULE 10
+
+Competition Rules
+
+MODULE 11
+
+Dogfight Points
+
+MODULE 12
+
+Live Scoring
+
+MODULE 13
+
+Live Leaderboards
+
+MODULE 14
+
+Skins Competition
+
+MODULE 15
+
+Daily Game & Payouts
+
+MODULE 16
+
+Individual Player Statistics
+
+MODULE 17
+
+Season Standings
+
+MODULE 18
+
+League Financial Management
+
+MODULE 19
+
+Reports & Printing
+
+MODULE 20
+
+Communications
+
+MODULE 21
+
+Subscriptions & Licensing
+
+MODULE 22
+
+System Administration
+
+## **2. League, group and individual golfer management**
+
+Every golfer will have one permanent account regardless of how many leagues or groups they participate in.
+
+| Feature                   | Requirement                               |
+| ------------------------- | ----------------------------------------- |
+| League roster             | 200 golfers per organization initially    |
+| Multiple memberships      | Unlimited, subject to organization access |
+| Individual golfer profile | One universal player ID                   |
+| GHIN number               | Associated with the master golfer record  |
+| Official Handicap Index   | Shared across authorized memberships      |
+| League handicap           | Independent for each league               |
+| Dogfight points quota     | Independent for each league               |
+| Player divisions          | Independent for each league               |
+| League financial records  | Restricted to the respective league       |
+| Personal statistics       | Consolidated across all recorded rounds   |
+| Personal calendar         | All leagues, groups and individual play   |
+| Guest players             | Permitted at administrator discretion     |
+| Historical records        | Retained across seasons                   |
+
+A golfer could play in a Monday senior league, Wednesday Dogfight, Friday social group and Saturday men's league, maintaining different points quotas, standings and competition records in each organization.
+
+## **3. Master golf scheduling**
+
+The software will support recurring weekly schedules, full-season scheduling, traveling golf groups and individual tournaments.
+
+Each scheduled event will contain the golf course, tee sets, starting time, registration deadline, competition rules, divisions, entry fees, skins fees and payout settings.
+
+The golfer's master calendar will consolidate all scheduled play and identify conflicting registrations.
+
+Calendar exports should support Apple Calendar, Google Calendar and Microsoft Outlook.
+
+## **4. Golf course master database**
+
+The database will initially cover the United States and be structured for international expansion.
+
+| Database level     | Information                        |
+| ------------------ | ---------------------------------- |
+| Country            | United States initially            |
+| State or province  | Geographic subdivision             |
+| City               | Course location                    |
+| Golf facility      | Club or golf facility              |
+| Course layout      | Individual 9- or 18-hole layout    |
+| Tee sets           | Color, name, rating and slope      |
+| Individual holes   | Par, yardage and stroke index      |
+| Course information | Address, telephone and website     |
+| Course revision    | Effective date and historical data |
+
+Administrators will be able to request missing courses and submit corrections. Commercial database licensing must be secured before distributing third-party course data.
+
+## **5. Handicap management**
+
+The system will maintain several independent handicap and competition values.
+
+| Handicap or points value     | Purpose                               |
+| ---------------------------- | ------------------------------------- |
+| Official GHIN Handicap Index | Official golfer handicap              |
+| Course Handicap              | Handicap for selected course and tees |
+| Playing Handicap             | Adjusted for competition allowances   |
+| League Handicap              | Optional internal league calculation  |
+| Dogfight Points Quota        | Required competition points           |
+| Division Assignment          | Based on handicap or points           |
+
+Authorized GHIN integration should support handicap retrieval, golfer verification and eligible score posting. USGA authorization remains a commercial development prerequisite.
+
+All completed events must retain the handicap, points quota and course information applicable on the day of play.
+
+# **6. Player divisions and flights**
+
+League administrators must be able to segregate golfers into divisions based on handicap, Dogfight points quota, age, membership category or manually assigned classifications.
+
+### **Example A — Handicap divisions**
+
+| Division     | Minimum handicap | Maximum handicap |
+| ------------ | ---------------- | ---------------- |
+| Championship | Plus handicaps   | 5.9              |
+| A Division   | 6.0              | 11.9             |
+| B Division   | 12.0             | 17.9             |
+| C Division   | 18.0             | 23.9             |
+| D Division   | 24.0             | 54.0             |
+
+### **Example B — Dogfight points divisions**
+
+| Division   | Required points quota |
+| ---------- | --------------------- |
+| A Division | 24 and above          |
+| B Division | 18–23                 |
+| C Division | 12–17                 |
+| D Division | 0–11                  |
+
+These ranges are examples only. All boundaries and division names will be editable.
+
+The administrator should also be able to automatically divide registered players into approximately equal-sized flights based on handicap or points.
+
+Each division can have its own leaderboard, entry fee, payout schedule, season standings and competition rules. Skins can be calculated independently by division or across the entire day's participating field.
+
+# **7. Dogfight points competition engine**
+
+Dogfight should be a primary competition format, not an add-on to conventional stroke play.
+
+The system will calculate points for each hole, compare total points earned against the golfer's required points quota and determine the competition standings.
+
+### **Configurable hole points**
+
+Your requested scoring values will be included as the default. I have provisionally assigned zero points to bogey and four points to albatross because you did not specify those values.
+
+## **Dogfight competition settings**
+
+Interactive configuration exampleHole scoring basis
+
+Gross scoring
+
+Net handicap scoring
+
+Triple bogey or worse
+
+## **0**
+
+Double bogey
+
+## **0**
+
+Bogey
+
+## **0**
+
+Par
+
+## **1**
+
+Birdie
+
+## **2**
+
+Eagle
+
+## **3**
+
+Albatross
+
+## **4**
+
+Restore default points
+
+Example round: 4 double bogeys, 4 bogeys, 7 pars, 2 birdies and 1 eagle.
+
+**Total points earned**
+
+# **14**
+
+Changes illustrate how the scoring engine would work; they are not saved to a live application.
+
+### **Handicap-adjusted hole scoring**
+
+When net scoring is selected, handicap strokes are applied to the individual hole before Dogfight points are awarded.
+
+| Hole      | Par    | Gross score | Handicap strokes | Net score | Points |
+| --------- | ------ | ----------- | ---------------- | --------- | ------ |
+| 1         | 4      | 5           | 1                | 4         | 1      |
+| 2         | 4      | 4           | 1                | 3         | 2      |
+| 3         | 3      | 3           | 0                | 3         | 1      |
+| 4         | 5      | 4           | 1                | 3         | 3      |
+| 5         | 4      | 6           | 0                | 6         | 0      |
+| 6         | 4      | 4           | 0                | 4         | 1      |
+| **Total** | **24** | **26**      | **3**            | **23**    | **8**  |
+
+The system will also support traditional gross-score Dogfight competitions where a golfer's individual points quota compensates for playing ability.
+
+### **Automatic points quota management**
+
+Administrators should be able to select how a golfer's required points are established and adjusted.
+
+| Adjustment method      | Description                                           |
+| ---------------------- | ----------------------------------------------------- |
+| Manual quota           | Administrator establishes required points             |
+| Handicap-based         | Configurable formula using handicap                   |
+| Rolling average        | Based on last 3, 5, 10 or other number of rounds      |
+| Season average         | Based on current season performance                   |
+| Performance adjustment | Increase or decrease after exceeding or missing quota |
+| Fixed quota            | No automatic adjustment                               |
+| Maximum adjustment     | Limits quota movement following a round               |
+| Minimum/maximum quota  | Configurable eligibility boundaries                   |
+
+The system should avoid unintentionally compensating a golfer twice by combining net handicap scoring and a handicap-based quota. Administrators can deliberately select either approach or configure their own rules.
+
+### **Example Dogfight leaderboard**
+
+## **Saturday Dogfight — A Division**
+
+Final standings · Example
+
+| Pos. | Golfer       | Quota | Earned | Result |
+| ---- | ------------ | ----- | ------ | ------ |
+| 1    | **Johnson**  | 18    | 24     | **+6** |
+| 2    | **Williams** | 20    | 24     | **+4** |
+| 3    | **Smith**    | 16    | 19     | **+3** |
+| 4    | **Miller**   | 19    | 20     | **+1** |
+| 5    | **Davis**    | 17    | 17     | **0**  |
+| 6    | **Brown**    | 21    | 18     | **-3** |
+
+The winner is determined by points earned above the required quota, rather than simply the golfer earning the highest number of points.
+
+# **8. Daily game money and payout management**
+
+Each league will have the option to play for money or operate strictly as a noncash recreational league.
+
+The administrator can establish default financial settings for the season and override those settings for individual playing dates.
+
+### **Daily game settings**
+
+| Setting                          | Example                              |
+| -------------------------------- | ------------------------------------ |
+| Daily game entry                 | $10.00                               |
+| Optional skins entry             | $5.00                                |
+| Total participating golfer entry | $15.00                               |
+| Game payout basis                | By division                          |
+| Skins payout basis               | Entire participating field           |
+| League administration deduction  | $0.00                                |
+| Unawarded prize disposition      | Refund or carryover, where permitted |
+| Participation                    | Optional or required by league rules |
+
+### **Interactive daily game payout configuration**
+
+## **League Day — Game Configuration**
+
+Registered players
+
+## **48**
+
+Game entry ($)
+
+Skins entry ($)
+
+Players entered in skins
+
+**48**
+
+Number of equal-sized divisions
+
+1234
+
+Payout percentages by finishing position1st: 50% · 2nd: 30% · 3rd: 20%
+
+Game prize pool
+
+# **$480.00**
+
+Skins prize pool
+
+# **$240.00**
+
+Illustrative accounting allocation assuming equal-sized divisions.
+
+**Division A**
+
+**$160.00**
+
+Place 1 — 50%
+
+$80.00
+
+Place 2 — 30%
+
+$48.00
+
+Place 3 — 20%
+
+$32.00
+
+**Division B**
+
+**$160.00**
+
+Place 1 — 50%
+
+$80.00
+
+Place 2 — 30%
+
+$48.00
+
+Place 3 — 20%
+
+$32.00
+
+**Division C**
+
+**$160.00**
+
+Place 1 — 50%
+
+$80.00
+
+Place 2 — 30%
+
+$48.00
+
+Place 3 — 20%
+
+$32.00
+
+**Total funds accounted for**
+
+# **$720.00**
+
+Demonstration only. No actual money is collected or transferred.
+
+The production program must also support unequal-sized divisions, variable numbers of payout positions, fixed-dollar payouts, percentage payouts, tied positions, withdrawals, refunds and administrator approval before settlement.
+
+# **9. Skins competition engine**
+
+The skins engine must evaluate all eligible golfers playing that day, regardless of their foursome, starting hole, tee time or handicap division.
+
+### **Configurable skins rules**
+
+| Setting                  | Available options                                 |
+| ------------------------ | ------------------------------------------------- |
+| Skins participation      | Optional or required                              |
+| Skins fee                | Administrator defined                             |
+| Scoring basis            | Gross or net                                      |
+| Minimum qualifying score | Par, birdie or eagle                              |
+| Single birdie            | Wins if not beaten or tied                        |
+| Single eagle             | Wins if not beaten or tied                        |
+| Tied low score           | Skin canceled                                     |
+| Field                    | All participating golfers or individual divisions |
+| Skin weighting           | Equal value or weighted by score                  |
+| Maximum handicap strokes | Configurable per hole                             |
+| Carryover                | Enabled or disabled                               |
+| Hole-in-one              | Separate optional award                           |
+
+For your requested configuration, a birdie must be the unique lowest qualifying score on a hole to win a skin. A single eagle beats any birdies on that hole. Two eagles cancel each other under the standard tie-cancellation setting.
+
+## **Example — Entire field skins results**
+
+The following example assumes 48 golfers entered in a gross skins competition requiring birdie or better.
+
+## **Daily Skins Results**
+
+48 participating golfers · Sample completed round
+
+| Hole | Birdies | Eagles | Result       |
+| ---- | ------- | ------ | ------------ |
+| 1    | 3       | 0      | Cut          |
+| 2    | 1       | 0      | **Johnson**  |
+| 3    | 0       | 0      | No skin      |
+| 4    | 4       | 1      | **Williams** |
+| 5    | 2       | 0      | Cut          |
+| 6    | 1       | 0      | **Smith**    |
+| 7    | 0       | 0      | No skin      |
+| 8    | 5       | 2      | Cut          |
+| 9    | 2       | 0      | Cut          |
+| 10   | 0       | 0      | No skin      |
+| 11   | 1       | 0      | **Davis**    |
+| 12   | 2       | 0      | Cut          |
+| 13   | 3       | 0      | Cut          |
+| 14   | 2       | 1      | **Johnson**  |
+| 15   | 0       | 0      | No skin      |
+| 16   | 3       | 0      | Cut          |
+| 17   | 1       | 0      | **Brown**    |
+| 18   | 4       | 0      | Cut          |
+
+Qualifying skins
+
+# **6**
+
+Skins prize pool
+
+# **$240.00**
+
+**Value per skin**
+
+# **$40.00**
+
+### **Final skins payout report**
+
+| Golfer    | Birdie skins | Eagle skins | Total skins | Payout      |
+| --------- | ------------ | ----------- | ----------- | ----------- |
+| Johnson   | 1            | 1           | 2           | $80.00      |
+| Williams  | 0            | 1           | 1           | $40.00      |
+| Smith     | 1            | 0           | 1           | $40.00      |
+| Davis     | 1            | 0           | 1           | $40.00      |
+| Brown     | 1            | 0           | 1           | $40.00      |
+| **Total** | **4**        | **2**       | **6**       | **$240.00** |
+
+The application should automatically determine these results from the submitted scorecards. The league administrator should not need to manually compare 48 or more individual scorecards.
+
+During live play, skins should be identified as provisional until all eligible golfers have completed the corresponding hole.
+
+# **10. League day management**
+
+This module should consolidate the entire process of managing a scheduled playing date into one working screen.
+
+1. **Create scheduled playing date**
+
+   Select course, tees, date and starting time.
+2. **Configure daily competition**
+
+   Select Dogfight, stroke play, team competition or another format.
+3. **Configure game and skins money**
+
+   Establish entry amounts, payout rules and eligibility.
+4. **Register participating golfers**
+
+   Track confirmations, cancellations and attendance.
+5. **Update handicaps and quotas**
+
+   Retrieve authorized GHIN data and league points.
+6. **Establish divisions**
+
+   Segregate players by handicap or points.
+7. **Generate pairings and tee times**
+
+   Automatically or manually establish playing groups.
+8. **Start live play**
+
+   Activate mobile scorecards and leaderboards.
+9. **Calculate results**
+
+   Determine division winners, points standings and skins.
+10. **Approve final results**
+
+    Verify scorecards and resolve discrepancies.
+11. **Generate payout report**
+
+    Reconcile game money and skins.
+12. **Close playing date**
+
+    Update player statistics, quotas, season standings and eligible GHIN postings.
+
+# **11. Live scoring — Mobile application**
+
+The mobile scoring interface should be easy to operate on the golf course, including for senior golfers.
+
+## **Wednesday Dogfight**
+
+Group 6 · Hole 7 · Par 4
+
+Yardage
+
+# **365**
+
+Stroke index
+
+# **7**
+
+Hole
+
+# **7/18**
+
+**John Johnson**
+
+A Division
+
+Gross
+
+# **4**
+
+Strokes
+
+## **1**
+
+Net
+
+# **3**
+
+Points
+
+# **2**
+
+**Bob Williams**
+
+B Division
+
+Gross
+
+# **5**
+
+Strokes
+
+## **1**
+
+Net
+
+# **4**
+
+Points
+
+# **1**
+
+**Dave Smith**
+
+C Division
+
+Gross
+
+# **6**
+
+Strokes
+
+## **2**
+
+Net
+
+# **4**
+
+Points
+
+# **1**
+
+**Jim Brown**
+
+B Division
+
+Gross
+
+# **3**
+
+Strokes
+
+## **1**
+
+Net
+
+# **2**
+
+Points
+
+# **3**
+
+Illustrative mobile scorecard using your requested net Dogfight point values.
+
+The scorekeeper should only need to enter each player's gross score. All net scores, handicap strokes, Dogfight points, skins eligibility and leaderboards will be calculated automatically by the scoring engine.
+
+Offline scoring and synchronization should be included so that play can continue when cellular reception is unavailable.
+
+# **12. Individual golfer historical tracking**
+
+A golfer's personal dashboard should track performance across all leagues and groups.
+
+| Statistical category       | Tracking                    |
+| -------------------------- | --------------------------- |
+| Total rounds played        | Lifetime and annual         |
+| Official Handicap Index    | Historical trend            |
+| Individual league handicap | By league                   |
+| Dogfight points earned     | By round and league         |
+| Required points quota      | Historical trend by league  |
+| Points above/below quota   | By round                    |
+| Gross scoring average      | By course and tee           |
+| Net scoring average        | By league                   |
+| Birdies                    | By round, course and season |
+| Eagles                     | By round, course and season |
+| Pars and bogeys            | Complete history            |
+| Skins won                  | By league and combined      |
+| Game winnings              | By league and combined      |
+| Skins winnings             | By league and combined      |
+| Entry fees paid            | By league and combined      |
+| Net financial results      | Winnings less entry fees    |
+| Division championships     | Historical                  |
+| League attendance          | Percentage and total        |
+| Fairways and greens hit    | Optional                    |
+| Putting statistics         | Optional                    |
+
+### **Individual season financial summary**
+
+## **Personal Golf Financial Summary**
+
+Sample season · 40 playing dates
+
+Game entry fees
+
+# **$400.00**
+
+Skins entry fees
+
+# **$200.00**
+
+Game winnings
+
+# **$475.00**
+
+Skins winnings
+
+# **$280.00**
+
+Total paid
+
+**$600.00**
+
+Total received
+
+**$755.00**
+
+**Net competition results**
+
+# **+$155.00**
+
+Excludes greens fees, cart fees and other golf expenses.
+
+These personal financial records should be private to the golfer, with league administrators seeing only transactions associated with their own organization.
+
+# **13. Season standings and championships**
+
+Administrators should be able to configure season-long competitions based on different performance criteria.
+
+| Competition               | Ranking basis                          |
+| ------------------------- | -------------------------------------- |
+| Season Dogfight champion  | Cumulative points above quota          |
+| Average Dogfight champion | Average points above quota             |
+| Gross scoring champion    | Lowest gross scoring average           |
+| Net scoring champion      | Lowest net scoring average             |
+| Birdie champion           | Total birdies                          |
+| Eagle champion            | Total eagles                           |
+| Skins champion            | Total skins won                        |
+| Most improved golfer      | Handicap improvement                   |
+| Division champion         | Division-specific standings            |
+| Attendance champion       | Most completed playing dates           |
+| League championship       | Configurable championship format       |
+| Season points champion    | Points awarded for finishing positions |
+
+Minimum rounds, qualification criteria, dropped rounds and season-ending playoffs should all be configurable.
+
+# **14. League financial management**
+
+The financial module will remain focused on golf league administration rather than becoming a general corporate accounting system.
+
+| Financial function    | Capability                   |
+| --------------------- | ---------------------------- |
+| Membership dues       | Annual and seasonal          |
+| Daily game money      | Individual playing dates     |
+| Skins money           | Separate accounting          |
+| Greens fees           | Record course charges        |
+| Cart fees             | Record cart expenses         |
+| Prize payouts         | Individual golfer records    |
+| League expenses       | Administrative expenses      |
+| Sponsorships          | Record sponsor contributions |
+| Refunds               | Track cancellations          |
+| Carryover funds       | Track authorized balances    |
+| Treasurer reports     | Receipts and disbursements   |
+| Season reconciliation | Opening and closing balances |
+
+**Commercial compliance requirement:** I recommend initially treating game money and skins as administrator-managed, externally settled accounting records. GolfLeagueIQ should not hold player funds, operate a wallet or automatically distribute cash prizes until appropriate legal and payment-provider approval is obtained.
+
+Stripe's restrictions cover certain cash-prize competitions, including games of skill. Its availability for ordinary SaaS subscription payments does not automatically authorize competition-money processing. State laws must also be reviewed before enabling cash competition features.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://support.stripe.com\&sz=32)
+
+FAQs : Stripe: Help & Support+3
+
+
+
+# **15. Reports and printing**
+
+All major reports should support PDF, Microsoft Excel and, where appropriate, Microsoft Word.
+
+| Report category   | Reports                                        |
+| ----------------- | ---------------------------------------------- |
+| Roster            | Membership roster, contact list, GHIN roster   |
+| Scheduling        | Annual calendar, weekly schedule, event roster |
+| Registration      | Registered players, attendance, waitlist       |
+| Pairings          | Tee time assignments, shotgun starting holes   |
+| Handicaps         | GHIN listing, league handicap history          |
+| Divisions         | Division rosters and qualification reports     |
+| Dogfight          | Points quota, points earned, daily results     |
+| Skins             | Hole-by-hole birdie and eagle comparison       |
+| Daily payouts     | Game money, skins money, individual payouts    |
+| Player statistics | Individual and combined league performance     |
+| Season standings  | Overall and division championships             |
+| Treasurer         | Income, expenses and financial reconciliation  |
+| Administration    | User activity and audit reports                |
+
+# **16. Competition engine architecture**
+
+The central scoring engine should use a modular structure that allows new golf games to be developed without rewriting the remainder of the application.
+
+### **Master Golf Scoring Engine**
+
+One source of verified hole scores
+
+Gross Stroke Play
+
+Net Stroke Play
+
+Dogfight Points
+
+Stableford
+
+Skins
+
+Match Play
+
+Scramble
+
+Best Ball
+
+Quota Competition
+
+Team Competition
+
+**Competition Results Engine**
+
+Division standings · Tie rules · Final rankings
+
+Prize Accounting
+
+Player Statistics
+
+Season Standings
+
+GHIN Integration
+
+The same round can simultaneously produce Dogfight results, net and gross stroke play results, skins, division standings and individual statistics without requiring multiple scorecard entries.
+
+# **17. Commercial technical architecture**
+
+Considering the experience gained developing PipingIQ, I would use a similar deployment infrastructure but design GolfLeagueIQ as a multi-tenant SaaS from the beginning.
+
+Unlike an engineering desktop-oriented application, GolfLeagueIQ should be developed as a mobile-first application.
+
+| Technology           | Application                                 |
+| -------------------- | ------------------------------------------- |
+| PyCharm              | Primary development environment             |
+| Python               | Business logic and scoring calculations     |
+| Codex                | Software development and testing assistance |
+| FastAPI              | Python backend and API                      |
+| React / TypeScript   | Desktop and mobile-responsive web interface |
+| Progressive Web App  | Installable mobile interface                |
+| React Native / Expo  | Future native mobile applications           |
+| Supabase PostgreSQL  | Master relational database                  |
+| Supabase Auth        | Authentication and account management       |
+| Supabase Realtime    | Live leaderboards                           |
+| Supabase Storage     | Documents, photos and reports               |
+| Supabase RLS         | League data isolation                       |
+| Heroku               | Backend cloud hosting                       |
+| GitHub               | Source control and release management       |
+| Stripe               | SaaS subscriptions, subject to approval     |
+| Wix                  | Public marketing website                    |
+| GHIN                 | Authorized official handicap integration    |
+| Golf course data API | Master course information                   |
+
+**Public GolfLeagueIQ Website**
+
+Wix · Marketing · Plans · Registration · Login
+
+**Desktop application**
+
+League administration
+
+**Mobile application**
+
+Golfers and live scoring
+
+### **Heroku Application Server**
+
+Python · FastAPI · Competition engine
+
+**Supabase**
+
+Database · Authentication · Realtime · Storage
+
+**GHIN**
+
+Handicaps
+
+**Course API**
+
+Course data
+
+**Stripe**
+
+Subscriptions
+
+**GitHub**
+
+Development → Staging → Production
+
+# **18. Master database architecture**
+
+| Database table            | Function                             |
+| ------------------------- | ------------------------------------ |
+| golfers                   | Universal golfer profiles            |
+| golfer_ghin_accounts      | GHIN identification                  |
+| organizations             | Leagues and golf groups              |
+| organization_memberships  | Multiple league participation        |
+| organization_roles        | Administrative permissions           |
+| organization_rules        | League-specific operating rules      |
+| countries                 | International country database       |
+| regions                   | States and provinces                 |
+| golf_facilities           | Golf clubs and facilities            |
+| golf_courses              | Course layouts                       |
+| course_tees               | Tee ratings and slopes               |
+| course_holes              | Par, yardage and stroke indexes      |
+| seasons                   | League seasons                       |
+| recurring_schedules       | Regular playing schedules            |
+| events                    | Individual playing dates             |
+| event_registrations       | Participant registration             |
+| divisions                 | Handicap and points classifications  |
+| division_memberships      | Individual division assignments      |
+| pairings                  | Playing groups                       |
+| tee_times                 | Starting times and holes             |
+| handicap_history          | Historical handicap records          |
+| points_rules              | Configurable hole points             |
+| player_points_quotas      | Individual Dogfight quotas           |
+| quota_history             | Historical quota adjustments         |
+| competition_types         | Supported golf games                 |
+| event_competitions        | Games played on each date            |
+| rounds                    | Individual golfer rounds             |
+| hole_scores               | Hole-by-hole gross scores            |
+| competition_results       | Calculated competition results       |
+| skins_rules               | Configurable skins criteria          |
+| skins_results             | Individual hole results              |
+| payout_rules              | Distribution rules                   |
+| prize_pools               | Separate game and skins totals       |
+| payout_records            | Approved individual awards           |
+| financial_transactions    | Receipts and disbursements           |
+| player_statistics         | Calculated player performance        |
+| season_standings          | Season competition results           |
+| ghin_transactions         | Authorized GHIN integration records  |
+| subscriptions             | SaaS subscription records            |
+| subscription_entitlements | Roster limits and available features |
+| notifications             | Communications                       |
+| audit_log                 | Traceable system changes             |
+
+All competition settings should be versioned so that changing the Dogfight points system or payout percentages in July does not change historical results from April.
+
+# **19. User access and security**
+
+| User role                  | Access                                          |
+| -------------------------- | ----------------------------------------------- |
+| Super Administrator        | All SaaS administration                         |
+| GolfLeagueIQ Administrator | Customer account management                     |
+| League Administrator       | Full control of assigned league                 |
+| Tournament Administrator   | Events, scoring and competitions                |
+| Handicap Administrator     | Handicaps and points quotas                     |
+| Treasurer                  | League financial administration                 |
+| Scorekeeper                | Assigned scorecards                             |
+| Golfer                     | Personal records and authorized league features |
+| Guest                      | Limited event participation                     |
+| Spectator                  | Authorized read-only leaderboards               |
+
+The application must include secure authentication, tenant isolation, role-based permissions, optional MFA, administrator audit trails, database backups and subscription enforcement.
+
+An administrator of one league must never automatically receive access to another league's financial records merely because the two organizations share golfers.
+
+# **20. Proposed SaaS subscription plans**
+
+I would retain cash game accounting, Dogfight and skins calculations in every paid organization subscription rather than making them expensive add-ons, subject to commercial compliance approval.
+
+| Feature                       | Golf Group | Golf League | Golf Association |
+| ----------------------------- | ---------- | ----------- | ---------------- |
+| Monthly subscription          | $14.95     | $29.95      | $59.95           |
+| Annual subscription           | $149       | $299        | $599             |
+| Registered golfers            | 25         | 100         | 200              |
+| Unlimited playing dates       | Yes        | Yes         | Yes              |
+| Multiple league participation | Yes        | Yes         | Yes              |
+| Live scoring                  | Yes        | Yes         | Yes              |
+| Dogfight points               | Yes        | Yes         | Yes              |
+| Skins competition             | Yes        | Yes         | Yes              |
+| Game money accounting         | Yes        | Yes         | Yes              |
+| Payout reports                | Yes        | Yes         | Yes              |
+| Divisions                     | Yes        | Yes         | Yes              |
+| Master course database        | Yes        | Yes         | Yes              |
+| GHIN integration\*            | Yes        | Yes         | Yes              |
+| Player statistics             | Yes        | Yes         | Yes              |
+| Season standings              | Yes        | Yes         | Yes              |
+| Financial reporting           | Basic      | Full        | Full             |
+| Administrator accounts        | 2          | 5           | 10               |
+
+*GHIN availability and pricing are dependent on commercial authorization and licensing costs. These subscription prices are proposed, not validated against actual development and operating expenses.*
+
+# **21. Commercial development roadmap**
+
+| Phase | Development scope                                        |
+| ----- | -------------------------------------------------------- |
+| 1     | Establish GitHub repository and development environments |
+| 2     | Establish Supabase master database                       |
+| 3     | Develop authentication and multi-tenant security         |
+| 4     | Develop league and group administration                  |
+| 5     | Develop universal golfer roster                          |
+| 6     | Establish US golf course database                        |
+| 7     | Develop multiple-league memberships                      |
+| 8     | Develop master scheduling calendar                       |
+| 9     | Develop event registration                               |
+| 10    | Develop handicap and GHIN interface                      |
+| 11    | Develop divisions and flights                            |
+| 12    | Develop pairings and tee time assignments                |
+| 13    | Develop master competition scoring engine                |
+| 14    | Develop configurable Dogfight points engine              |
+| 15    | Develop points quota calculation and adjustments         |
+| 16    | Develop mobile live scoring                              |
+| 17    | Develop skins calculation engine                         |
+| 18    | Develop live leaderboards                                |
+| 19    | Develop game money and prize accounting                  |
+| 20    | Develop individual golfer statistics                     |
+| 21    | Develop season standings                                 |
+| 22    | Develop financial management                             |
+| 23    | Develop reports and printing                             |
+| 24    | Develop subscription and licensing controls              |
+| 25    | Conduct full security and performance testing            |
+| 26    | Conduct real-world golf league acceptance testing        |
+| 27    | Deploy staging application                               |
+| 28    | Deploy commercial production application                 |
+| 29    | Launch native iOS and Android applications               |
+| 30    | Expand international golf course coverage                |
+
+GHIN access, course-data licensing and cash competition compliance should be investigated at the beginning of development to prevent deployment setbacks.
+
+# **22. Recommended commercial acceptance test**
+
+Before releasing GolfLeagueIQ commercially, I would require it to successfully complete the following real-world scenario.
+
+| Test item                 | Requirement                                 |
+| ------------------------- | ------------------------------------------- |
+| League roster             | 200 registered golfers                      |
+| Multiple leagues          | Four independent organizations              |
+| Shared golfers            | Golfers registered in multiple leagues      |
+| Season schedule           | 52 weekly playing dates                     |
+| Daily participation       | Up to 200 golfers                           |
+| Playing divisions         | Four configurable divisions                 |
+| Daily competition         | Configurable Dogfight                       |
+| Game money                | $10 per participating golfer                |
+| Skins money               | $5 per eligible golfer                      |
+| Skins comparison          | Entire participating field                  |
+| Simultaneous scorekeeping | Up to 50 foursomes                          |
+| Live leaderboard          | Automatic updates                           |
+| Offline scoring           | Recover and synchronize without duplicates  |
+| Payout reconciliation     | Exact reconciliation to the cent            |
+| Historical results        | Unchanged after rule adjustments            |
+| GHIN posting              | Authorized posting without duplicate scores |
+| Individual statistics     | Accurate cross-league aggregation           |
+| Security                  | No unauthorized cross-league access         |
+| Financial reporting       | Complete daily and season reconciliation    |
+
+# **23. Commercial product definition**
+
+GolfLeagueIQ should ultimately be positioned as an all-in-one operating system for organized recreational golf.
+
+# **GolfLeagueIQ**
+
+Organize. Schedule. Play. Score. Compete.
+
+# **200+**
+
+Golfers per organization
+
+# **18**
+
+Hole-by-hole live scoring
+
+# **Unlimited**
+
+Scheduled playing dates
+
+# **Multiple**
+
+Leagues per golfer
+
+# **GHIN**
+
+Planned handicap integration
+
+# **Dogfight**
+
+Configurable points competitions
+
+# **Skins**
+
+Automatic full-field calculation
+
+# **Payouts**
+
+Automatic prize accounting
+
+**The primary commercial advantage should be the ability to administer an entire golf league playing date from registration through final standings and payout reporting, without spreadsheets, handwritten scorecard comparisons or manual Dogfight and skins calculations.**
+
+This revised architecture can serve as the master development specification for GolfLeagueIQ, independent of PipingIQ, while utilizing the software development and commercial deployment experience already gained.
+
+No software, repository or database has been created or modified. This is the proposed architecture for review and further development.
+
+also need a import and export function for player handicapps and adding players for intitial set up and maintence. files types should be .csv,xlsx,txt,pdf

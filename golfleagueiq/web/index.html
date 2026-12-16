@@ -1,0 +1,45 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f5130">
+  <title>GolfLeagueIQ</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Golf<b>League</b>IQ</div>
+    <select id="orgSelect" aria-label="League"></select>
+    <span id="syncBadge" class="badge" hidden></span>
+    <button id="logoutBtn" class="link">Sign out</button>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-view="home" class="active">Home</button>
+    <button data-view="roster">Roster</button>
+    <button data-view="schedule">Schedule</button>
+    <button data-view="day">League Day</button>
+    <button data-view="score">Score</button>
+    <button data-view="board">Leaderboard</button>
+    <button data-view="rules">Rules</button>
+    <button data-view="admin" id="adminTab" hidden>Administration</button>
+  </nav>
+
+  <main id="view"></main>
+
+  <section id="login" class="login" hidden>
+    <h1>Golf<b>League</b>IQ</h1>
+    <p>Organize. Schedule. Play. Score. Compete.</p>
+    <label>Golfer ID (development sign-in)
+      <input id="loginId" type="number" min="1" value="1">
+    </label>
+    <button id="loginBtn" class="primary">Sign in</button>
+    <p class="muted small">Production uses Supabase Auth. Run <code>python -m golfleagueiq.seed</code> for demo data.</p>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

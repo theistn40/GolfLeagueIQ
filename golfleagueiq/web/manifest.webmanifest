@@ -1,0 +1,9 @@
+{
+  "name": "GolfLeagueIQ",
+  "short_name": "GolfLeagueIQ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f9f7",
+  "theme_color": "#1f5130",
+  "description": "Golf league, group & competition management"
+}
