@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_session
+from ..engine.dogfight import DogfightConfig
 from ..fileio.tables import export_table
 from ..models import CompetitionResult, CourseTee, EventCompetition, GolfCourse, Golfer, RecurringSchedule
 from ..security import current_user, has_capability, require
@@ -308,6 +309,7 @@ def my_group(event_id: int, group: int | None = None, user: Golfer = Depends(cur
         raise HTTPException(404, "You are not in a playing group for this event")
     return {"group": found.group_number, "label": found.starting_label, "tee_time": found.tee_time,
             "all_groups": [p.group_number for p in pairings] if scorer else [found.group_number],
+            "scoring": DogfightConfig.from_dict(e.settings.get("dogfight")).to_dict(),
             "cards": [league_day.scorecard(session, e, gid) for gid in found.golfer_ids]}
 
 

@@ -6,19 +6,20 @@
   <meta name="theme-color" content="#1f5130">
   <title>GolfLeagueIQ</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <link rel="stylesheet" href="/static/styles.css?v=5">
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 3.5 20 7.5 9 11.5Z" fill="#e2a093"/><path d="M3 21.5h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Golf<b>League</b>IQ</div>
     <select id="orgSelect" aria-label="League"></select>
-    <span id="syncBadge" class="badge" hidden></span>
+    <button id="syncBadge" class="badge" hidden></button>
     <button id="logoutBtn" class="link">Sign out</button>
   </header>
 
   <nav class="tabs" id="tabs">
     <button data-view="home" class="active">Home</button>
     <button data-view="roster">Roster</button>
+    <button data-view="courses" id="coursesTab" hidden>Courses</button>
     <button data-view="schedule">Schedule</button>
     <button data-view="day">League Day</button>
     <button data-view="score">Score</button>
@@ -40,6 +41,6 @@
   </section>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

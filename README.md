@@ -9,7 +9,7 @@ Golf league, group & competition management, built from the architecture in `Gol
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m golfleagueiq.seed --play   # demo league: 48 golfers, a scored Dogfight round
 .\.venv\Scripts\python.exe main.py                       # http://127.0.0.1:8000  (API docs: /docs)
-.\.venv\Scripts\python.exe -m pytest                     # 30 tests
+.\.venv\Scripts\python.exe -m pytest                     # 38 tests
 ```
 
 Demo sign-in IDs: `1` League Administrator, `2` GolfLeagueIQ Super Administrator, `3` a player.
@@ -76,6 +76,25 @@ The first Super Administrator is created on the server (never through the API):
   Every export (PDF, XLSX, CSV, TXT) can be imported again.
 - Download a template from the Roster screen or from `GET /api/organizations/{id}/roster/template`.
 
+## Golf course database
+
+Administrators add courses on the **Courses** tab: search, check the scorecard, save. The data comes from
+[OpenGolfAPI](https://opengolfapi.org):
+
+- **Course list:** about 15,700 US courses from the [GitHub release](https://github.com/opengolfapi/data/releases).
+  Load or update it with *Update US course list* (Super Administrator) or:
+  `.\.venv\Scripts\python.exe -m golfleagueiq.manage load-courses`
+- **Tees, ratings, slopes and yardages:** fetched from the live API for the one course being added (500 requests a day).
+- Missing values are left blank and marked, never guessed. Courses can also be entered by hand.
+- **License:** ODbL 1.0. Keep the credit "© OpenStreetMap contributors (ODbL 1.0) via OpenGolfAPI" visible. If you
+  publish a database built from this data, it must be shared under the same license.
+- Only course data is read. No golfer or league data is sent to OpenGolfAPI.
+
+## Scoring without reception
+
+Scores are saved on the device first and sent when there is a connection. Totals, net and points keep working
+offline. Open the playing group once while connected. Reopening the page offline on a phone needs an HTTPS site.
+
 ## League day API flow
 
 `POST /api/organizations/{org}/events` → `POST /api/events/{id}/registrations` → `/lock` →
@@ -86,7 +105,6 @@ Reports: `GET /api/events/{id}/reports/{registrations|pairings|results|skins|pay
 ## Not yet built (needs commercial agreements or later phases)
 
 - **GHIN integration:** a USGA license is required. Handicaps come from import or manual entry for now.
-- **Licensed course database load:** courses are added with `POST /api/courses`.
 - **Stripe subscriptions:** plan limits are enforced, but billing is not connected.
 - **Money is accounting only.** GolfLeagueIQ never holds or moves player funds (§14 compliance note).
 - React/TypeScript and React Native front ends, Supabase Realtime push (leaderboards poll every 15 seconds),

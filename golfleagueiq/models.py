@@ -205,6 +205,37 @@ class CourseRequest(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(20), default="open")
 
 
+class CourseDirectoryEntry(Base):
+    """Searchable list of US courses loaded from the OpenGolfAPI GitHub release (reference data, ODbL 1.0)."""
+
+    __tablename__ = "course_directory"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(160), index=True)
+    city: Mapped[str | None] = mapped_column(String(80))
+    state: Mapped[str | None] = mapped_column(String(10), index=True)
+    kind: Mapped[str | None] = mapped_column(String(40))
+    holes_count: Mapped[int | None] = mapped_column(Integer)
+    par: Mapped[int | None] = mapped_column(Integer)
+    address: Mapped[str | None] = mapped_column(String(200))
+    phone: Mapped[str | None] = mapped_column(String(40))
+    website: Mapped[str | None] = mapped_column(String(200))
+    scorecard: Mapped[list] = mapped_column(JSON, default=list)  # [{"hole", "par", "handicap_index"}]
+    release: Mapped[str] = mapped_column(String(40))
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CourseSource(Base):
+    """Where a course came from, so it is credited and is not added twice."""
+
+    __tablename__ = "course_sources"
+    __table_args__ = (UniqueConstraint("source", "source_id"),)
+    course_id: Mapped[int] = mapped_column(ForeignKey("golf_courses.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(40))
+    source_id: Mapped[str] = mapped_column(String(64))
+    attribution: Mapped[str] = mapped_column(String(200))
+
+
 # ---------------- scheduling ----------------
 
 class Season(Base):

@@ -3,17 +3,31 @@
 from __future__ import annotations
 
 from datetime import date
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_session
-from ..models import Country, CourseHole, CourseRequest, CourseTee, GolfCourse, GolfFacility, Golfer, Region
-from ..security import current_user
+from ..models import (
+    ADMIN_ROLES, Country, CourseHole, CourseRequest, CourseSource, CourseTee, GolfCourse, GolfFacility, Golfer,
+    OrganizationMembership, Region,
+)
+from ..security import audit, current_user
+from ..services import course_directory
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
+
+
+def course_admin(user: Golfer = Depends(current_user), session: Session = Depends(get_session)) -> Golfer:
+    """Administrators of any league may add courses; the course list is shared by all leagues."""
+    if not user.is_superadmin and not any(set(m.roles or []) & ADMIN_ROLES for m in session.scalars(
+            select(OrganizationMembership).where(OrganizationMembership.golfer_id == user.id,
+                                                 OrganizationMembership.status != "inactive"))):
+        raise HTTPException(403, "Only league administrators can add courses")
+    return user
 
 
 class HoleIn(BaseModel):
@@ -23,28 +37,29 @@ class HoleIn(BaseModel):
 
 
 class TeeIn(BaseModel):
-    name: str
-    color: str | None = None
-    gender: str = "M"
+    name: str = Field(min_length=1, max_length=40)
+    color: str | None = Field(None, max_length=20)
+    gender: str = Field("M", pattern="^[MF]$")
     course_rating: float = Field(ge=20, le=85)
     slope: int = Field(ge=55, le=155)
-    par: int
+    par: int = Field(ge=27, le=80)
     yardages: dict[str, int] = {}
 
 
 class CourseIn(BaseModel):
-    facility_name: str
+    facility_name: str = Field(min_length=2, max_length=160)
     country_code: str = "US"
-    region_code: str | None = None  # state
+    region_code: str | None = Field(None, max_length=10)  # state
     region_name: str | None = None
-    city: str | None = None
-    address: str | None = None
-    phone: str | None = None
-    website: str | None = None
-    course_name: str
+    city: str | None = Field(None, max_length=80)
+    address: str | None = Field(None, max_length=200)
+    phone: str | None = Field(None, max_length=40)
+    website: str | None = Field(None, max_length=200)
+    course_name: str = Field(min_length=1, max_length=120)
+    source_id: UUID | None = None  # set when the course came from the directory
     effective_date: date | None = None
     holes: list[HoleIn]
-    tees: list[TeeIn]
+    tees: list[TeeIn] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _check(self):
@@ -72,13 +87,12 @@ def _course_dict(c: GolfCourse) -> dict:
 
 
 @router.post("")
-def create_course(body: CourseIn, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+def create_course(body: CourseIn, user: Golfer = Depends(course_admin), session: Session = Depends(get_session)):
     """Add a course (administrators; licensed third-party data loads use the same structure)."""
-    from ..models import ADMIN_ROLES, OrganizationMembership
-    is_admin = user.is_superadmin or any(set(m.roles or []) & ADMIN_ROLES for m in session.scalars(
-        select(OrganizationMembership).where(OrganizationMembership.golfer_id == user.id)))
-    if not is_admin:
-        raise HTTPException(403, "Only league administrators can add courses")
+    source_id = str(body.source_id) if body.source_id else None
+    if source_id and session.scalar(select(CourseSource).where(
+            CourseSource.source == course_directory.SOURCE, CourseSource.source_id == source_id)):
+        raise HTTPException(409, "That course has already been added")
     country = session.scalar(select(Country).where(Country.code == body.country_code))
     if country is None:
         country = Country(code=body.country_code, name=body.country_code)
@@ -103,6 +117,11 @@ def create_course(body: CourseIn, user: Golfer = Depends(current_user), session:
     course.holes = [CourseHole(**h.model_dump()) for h in body.holes]
     course.tees = [CourseTee(**t.model_dump()) for t in body.tees]
     session.add(course)
+    session.flush()
+    if source_id:
+        session.add(CourseSource(course_id=course.id, source=course_directory.SOURCE, source_id=source_id,
+                                 attribution=course_directory.ATTRIBUTION))
+    audit(session, None, user, "create", "golf_course", course.id, {"name": body.facility_name, "source_id": source_id})
     session.commit()
     return _course_dict(course)
 
@@ -119,6 +138,42 @@ def search_courses(q: str | None = None, state: str | None = None, session: Sess
     if state:
         stmt = stmt.join(Region, GolfFacility.region_id == Region.id).where(Region.code == state)
     return [_course_dict(c) for c in session.scalars(stmt.limit(100))]
+
+
+@router.get("/directory")
+def search_directory(q: str = Query("", max_length=100), state: str | None = Query(None, max_length=10), online: bool = False,
+                     limit: int = Query(25, ge=1, le=50), offset: int = Query(0, ge=0),
+                     user: Golfer = Depends(course_admin), session: Session = Depends(get_session)):
+    """Find a course to add: the loaded OpenGolfAPI release, or the live service with ?online=true."""
+    info = course_directory.status(session)
+    if not q.strip() and not state:
+        return {**info, "total": 0, "results": []}
+    if online and not q.strip():
+        raise HTTPException(400, "Enter a course name to search online")
+    found = (course_directory.search_live if online else course_directory.search)(session, q, state, limit, offset)
+    return {**info, "total": found["total"], "results": found["courses"]}
+
+
+@router.get("/directory/{source_id}")
+def directory_course(source_id: UUID, user: Golfer = Depends(course_admin), session: Session = Depends(get_session)):
+    """One course with tees, ratings and slopes, ready to review and save with POST /api/courses."""
+    return course_directory.draft(session, str(source_id))
+
+
+@router.post("/directory/load")
+def load_directory(user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+    """Download the newest OpenGolfAPI GitHub release into the course directory (Super Administrator)."""
+    if not user.is_superadmin:
+        raise HTTPException(403, "GolfLeagueIQ Super Administrator only")
+    try:
+        data, release = course_directory.fetch_release()
+        n = course_directory.load_directory(session, data, release)
+    except (OSError, ValueError, KeyError) as e:
+        session.rollback()
+        raise HTTPException(502, f"The course database could not be loaded: {e}") from e
+    audit(session, None, user, "load", "course_directory", None, {"release": release, "courses": n})
+    session.commit()
+    return course_directory.status(session)
 
 
 @router.get("/{course_id}")

@@ -10,7 +10,7 @@
 body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 /* golf course scene: pale behind the pages, stronger on the sign-in screen */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .7;
-  background: url(/static/course.svg?v=4) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
+  background: url(/static/course.svg?v=5) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
 body:has(#login:not([hidden]))::before { opacity: 1; background-size: max(100%, 1300px) auto, auto; }
 .topbar { display: flex; gap: .75rem; align-items: center; padding: 0 1rem; height: var(--bar); background: var(--mown), var(--green); color: #fff;
   position: sticky; top: 0; z-index: 5; }
@@ -78,3 +78,8 @@ label { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; c
 @media (max-width: 640px) { main { padding: .75rem; } .hide-sm { display: none; }
   .topbar { gap: .5rem; padding: 0 .75rem; } .login { margin: 10vh 1rem; }
   #totals { padding: .75rem .5rem; } #totals th, #totals td { padding: .45rem .25rem; } #totals th { letter-spacing: 0; font-size: .7rem; } }
+button.badge { border: 0; white-space: nowrap; }
+.notice { background: #fdf6e3; border: 1px solid #e6d3a1; border-radius: 8px; padding: .7rem 1rem; margin-bottom: .75rem; }
+.notice ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+input.bad { border-color: var(--red); background: #fdf3f2; }
+.holes th, .holes td { padding: .3rem .2rem; } .holes th.num, .holes td + td { text-align: center; } .holes input { width: 2.6rem; padding: .4rem .2rem; text-align: center; }

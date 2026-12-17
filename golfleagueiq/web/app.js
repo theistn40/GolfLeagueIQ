@@ -6,6 +6,7 @@ const S = {
   org: Number(localStorage.getItem("gliq_org")) || null,
   event: Number(localStorage.getItem("gliq_event")) || null,
   view: "home", hole: 1, timer: null,
+  retryAt: 0, dirty: false, scoreDraw: 0, syncError: null,  // live scoring with poor reception
 };
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -23,15 +24,39 @@ function toast(msg, err = false) {
 async function api(path, opts = {}) {
   const headers = { "X-User-Id": S.user, ...(opts.headers || {}) };
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
-  const res = await fetch(path, { ...opts, headers });
+  if (opts.timeout) opts.signal = AbortSignal.timeout(opts.timeout);
+  let res;
+  try { res = await fetch(path, { ...opts, headers }); } catch (_) { throw connectionLost(); }
+  if ([502, 503, 504].includes(res.status) && !(res.headers.get("content-type") || "").includes("json")) throw connectionLost();  // proxy: server is down
+  S.retryAt = 0;
   if (res.status === 401) { logout(); throw new Error("Please sign in"); }
   if (!res.ok) {
     let msg = res.statusText;
-    try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (_) {}
+    try { const j = await res.json(); msg = Array.isArray(j.detail) ? j.detail.map((d) => `${(d.loc || []).slice(1).join(" ")}: ${d.msg}`).join("; ") : j.detail; } catch (_) {}
     throw new Error(msg);
   }
   const ct = res.headers.get("content-type") || "";
-  return ct.includes("json") ? res.json() : res;
+  if (!ct.includes("json")) return res;
+  const text = await res.text().catch(() => { throw connectionLost(); });
+  return JSON.parse(text);
+}
+
+/* ---- working without reception ----
+   After a failed request, use saved copies for 15 s instead of making the scorer wait on every hole. */
+function connectionLost() {
+  S.retryAt = Date.now() + 15000;
+  return Object.assign(new Error("No connection to GolfLeagueIQ. Live scoring still works; other pages need a connection."), { offline: true });
+}
+const offlineNow = () => !navigator.onLine || Date.now() < S.retryAt;
+const cacheKey = (path) => `gliq_cache_${S.user}_${path}`;
+const readCache = (path) => JSON.parse(localStorage.getItem(cacheKey(path)) || "null");
+const writeCache = (path, data) => localStorage.setItem(cacheKey(path), JSON.stringify(data));
+/* Like api() for GET, but falls back to the last copy saved on this device. */
+async function cachedApi(path) {
+  const saved = readCache(path);
+  if (saved && offlineNow()) return saved;
+  try { const data = await api(path, { timeout: 5000 }); writeCache(path, data); return data; }
+  catch (e) { if (e.offline && saved) return saved; throw e; }
 }
 
 async function download(path, fallbackName) {
@@ -54,28 +79,38 @@ document.addEventListener("click", (e) => {
 });
 
 /* ---------------- auth & shell ---------------- */
-function logout() { localStorage.removeItem("gliq_user"); S.user = null; showLogin(); }
+function logout() {
+  const waiting = myQueue().length;
+  Object.keys(localStorage).filter((k) => k.startsWith("gliq_cache_") || k.startsWith("gliq_group_")).forEach((k) => localStorage.removeItem(k));
+  localStorage.removeItem("gliq_user"); S.user = null; S.group = null; S.view = "home"; clearInterval(S.timer); showLogin();
+  if (waiting) toast(`${waiting} scores are still on this device. They will be sent when you sign in here again.`);
+}
 function showLogin() { $("#login").hidden = false; $("main").hidden = true; $("#tabs").hidden = true; $(".topbar").hidden = true; }
 $("#loginBtn").onclick = () => { S.user = $("#loginId").value; localStorage.setItem("gliq_user", S.user); boot(); };
 $("#logoutBtn").onclick = logout;
 $("#tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) go(b.dataset.view); };
-$("#orgSelect").onchange = (e) => { S.org = Number(e.target.value); localStorage.setItem("gliq_org", S.org); S.event = null; go(S.view); };
+$("#orgSelect").onchange = (e) => { S.org = Number(e.target.value); localStorage.setItem("gliq_org", S.org); S.event = null; S.group = null; showTabs(); go(S.view); };
 
 async function boot() {
   if (!S.user) return showLogin();
   try {
-    S.me = await api("/api/me");
-  } catch (e) { return; }
+    S.me = await cachedApi("/api/me");
+    S.orgs = await cachedApi("/api/organizations");
+  } catch (e) { if (S.user) { showLogin(); toast(e.message, true); } return; }
   $("#login").hidden = true; $("main").hidden = false; $("#tabs").hidden = false; $(".topbar").hidden = false;
-  const orgs = await api("/api/organizations");
-  S.orgs = orgs;
+  const orgs = S.orgs;
   if (!orgs.find((o) => o.id === S.org)) S.org = orgs[0]?.id || null;
   $("#orgSelect").innerHTML = orgs.map((o) => `<option value="${o.id}" ${o.id === S.org ? "selected" : ""}>${esc(o.name)}</option>`).join("")
     || "<option>No leagues yet</option>";
   updateSyncBadge();
-  $("#adminTab").hidden = !S.me.is_superadmin;
-  if (S.view === "admin" && !S.me.is_superadmin) S.view = "home";
+  showTabs();
+  if (offlineNow()) S.view = "score";  // opened without reception: scoring is the page that works
   go(S.view);
+}
+function showTabs() {
+  $("#adminTab").hidden = !S.me.is_superadmin;
+  $("#coursesTab").hidden = !isAdmin();
+  if (S.view === "admin" && !S.me.is_superadmin || S.view === "courses" && !isAdmin()) S.view = "home";
 }
 
 function orgRoles() { return ((S.orgs || []).find((x) => x.id === S.org) || {}).roles || []; }
@@ -259,6 +294,7 @@ async function rosterView(v) {
   $("#emSend").onclick = () => send(selected());
   $("#emAll").onclick = () => send(null);
 }
+const teeLabel = (t) => `${t.name}${t.gender === "F" ? " (women)" : ""} ${t.course_rating}/${t.slope}`;
 const parseHi = (s) => (String(s).trim().startsWith("+") ? -parseFloat(s.slice(1)) : parseFloat(s));
 
 /* ---------------- league day ---------------- */
@@ -266,8 +302,8 @@ const STEPS = ["registration_open", "locked", "live", "calculated", "approved", 
 const STEP_LABEL = { registration_open: "Registration", locked: "Handicaps & divisions", live: "Live play",
   calculated: "Results", approved: "Approved", closed: "Closed" };
 
-async function eventPicker(filter) {
-  const evs = S.org ? await api(`/api/organizations/${S.org}/events`) : [];
+async function eventPicker(filter, get = api) {
+  const evs = S.org ? await get(`/api/organizations/${S.org}/events`) : [];
   const list = filter ? evs.filter(filter) : evs;
   if (!list.find((e) => e.id === S.event)) {
     const upcoming = list.find((e) => !["closed", "cancelled"].includes(e.status));
@@ -366,7 +402,7 @@ async function dayView(v) {
 
 async function newEventForm(el) {
   const courses = await api("/api/courses");
-  if (!courses.length) return (el.innerHTML = '<div class="card">Add a course first (POST /api/courses, see /docs).</div>');
+  if (!courses.length) return (el.innerHTML = '<div class="card">Add a course on the Courses tab first.</div>');
   el.innerHTML = `<div class="card"><div class="row">
     <input id="neName" placeholder="Name" value="League Day">
     <select id="neCourse">${courses.map((c) => `<option value="${c.id}">${esc(c.facility)} · ${esc(c.name)}</option>`).join("")}</select>
@@ -377,7 +413,7 @@ async function newEventForm(el) {
       <option value="gross_stroke">Gross stroke play</option><option value="stableford">Stableford</option></select>
     <button class="primary" id="neSave">Create</button></div></div>`;
   const fillTees = () => { const c = courses.find((x) => x.id === Number($("#neCourse").value));
-    $("#neTee").innerHTML = c.tees.map((t) => `<option value="${t.id}">${esc(t.name)} ${t.course_rating}/${t.slope}</option>`).join(""); };
+    $("#neTee").innerHTML = c.tees.map((t) => `<option value="${t.id}">${esc(teeLabel(t))}</option>`).join(""); };
   $("#neCourse").onchange = fillTees; fillTees();
   $("#neSave").onclick = async () => {
     try {
@@ -393,29 +429,67 @@ async function newEventForm(el) {
 /* ---------------- live scoring (offline-capable) ---------------- */
 const QKEY = "gliq_score_queue";
 const queue = () => JSON.parse(localStorage.getItem(QKEY) || "[]");
+const saveQueue = (q) => { localStorage.setItem(QKEY, JSON.stringify(q)); updateSyncBadge(); };
+/* Scores belong to the person who entered them, even if someone else signs in on this device. */
+const myQueue = () => queue().filter((x) => !x.user || x.user === S.user);
 function enqueue(entry) {
-  const q = queue().filter((x) => !(x.event === entry.event && x.golfer_id === entry.golfer_id && x.hole === entry.hole));
-  q.push(entry); localStorage.setItem(QKEY, JSON.stringify(q)); updateSyncBadge();
+  saveQueue([...queue().filter((x) => !(x.user === entry.user && x.event === entry.event && x.golfer_id === entry.golfer_id && x.hole === entry.hole)), entry]);
 }
-function updateSyncBadge() { const n = queue().length; const b = $("#syncBadge"); b.hidden = !n; b.textContent = `${n} unsynced`; }
-async function syncScores() {
-  const q = queue();
-  if (!q.length) return true;
-  const byEvent = {};
-  q.forEach((x) => (byEvent[x.event] ||= []).push(x));
-  try {
-    for (const [eid, entries] of Object.entries(byEvent)) {
-      await api(`/api/events/${eid}/scores`, { method: "PUT", json: { scores: entries.map(({ event, ...rest }) => rest) } });
-      localStorage.setItem(QKEY, JSON.stringify(queue().filter((x) => String(x.event) !== eid)));
+function updateSyncBadge() { const n = myQueue().length; const b = $("#syncBadge"); b.hidden = !n; b.textContent = `${n} waiting to send`; }
+
+let syncing = Promise.resolve();
+/* One send at a time. Resolves true when every score of this user has reached the server. */
+function syncScores(force = false) { return (syncing = syncing.then(() => sendQueue(force))); }
+async function sendQueue(force) {
+  const mine = myQueue();
+  if (!mine.length) { S.syncError = null; return true; }
+  if (!force && offlineNow()) return false;
+  let ok = true;
+  for (const eid of new Set(mine.map((x) => x.event))) {
+    const batch = mine.filter((x) => x.event === eid);
+    try {
+      await api(`/api/events/${eid}/scores`, { method: "PUT", timeout: 8000, json: { scores: batch.map(({ event, user, ...rest }) => rest) } });
+      const sent = new Set(batch.map((x) => x.client_mutation_id));  // keep anything entered while this was sending
+      saveQueue(queue().filter((x) => !sent.has(x.client_mutation_id)));
+    } catch (e) {
+      ok = false;
+      if (e.offline) break;
+      if (S.syncError !== e.message) toast(`Scores not accepted: ${e.message}`, true);
+      S.syncError = e.message;
     }
-    updateSyncBadge(); return true;
-  } catch (e) {
-    if (e instanceof TypeError || !navigator.onLine) { updateSyncBadge(); return false; } // offline: keep queue
-    toast(e.message, true); return false;
   }
+  if (ok) S.syncError = null;
+  return ok;
 }
-window.addEventListener("online", () => syncScores().then((ok) => ok && S.view === "score" && go("score")));
-setInterval(() => queue().length && navigator.onLine && syncScores(), 20000);
+/* Send what is waiting, then show the server's numbers unless the scorer is in the middle of a hole. */
+async function catchUp() {
+  if (!S.user || !myQueue().length) return;
+  if (await syncScores(true) && S.view === "score" && !S.dirty) await scoreView($("#view"), true);
+}
+window.addEventListener("online", () => { S.retryAt = 0; catchUp().catch(() => {}); });
+setInterval(() => navigator.onLine && catchUp().catch(() => {}), 20000);
+$("#syncBadge").onclick = async () => {
+  await catchUp();
+  const left = myQueue().length;
+  if (!left) return toast("All scores sent");
+  if (!S.syncError) return toast(`${left} scores are safe on this device and will be sent when you have a connection.`);
+  if (confirm(`The server did not accept ${left} scores:\n${S.syncError}\n\nPress OK to delete them from this device, or Cancel to keep them.`)) {
+    saveQueue(queue().filter((x) => x.user && x.user !== S.user)); S.syncError = null;
+    if (S.view === "score") go("score");
+  }
+};
+
+/* Same arithmetic as the server (strokes come from the server), so totals stay right without reception. */
+function recalculate(card, scoring) {
+  if (!scoring) return;
+  const p = scoring.points;
+  const points = (d) => (d <= -3 ? p.albatross : { "-2": p.eagle, "-1": p.birdie, 0: p.par, 1: p.bogey, 2: p.double_bogey }[d] ?? p.triple_bogey_or_worse);
+  card.holes.filter((h) => h.gross != null).forEach((h) => {
+    h.net = h.gross - h.strokes;
+    h.points = points((scoring.scoring_basis === "net" ? h.net : h.gross) - h.par);
+  });
+  card.total_points = card.holes.reduce((t, h) => t + (h.points ?? 0), 0);
+}
 
 /* Running totals for a scorecard. Net and points come from the server, so they lag behind unsynced holes. */
 function cardTotals(card) {
@@ -445,21 +519,30 @@ function totalsTable(cards) {
         <td class="num">${c.quota == null ? "—" : signed(c.total_points - c.quota)}</td></tr>`; }).join("")}</table></div>`;
 }
 
-async function scoreView(v) {
-  const { html } = await eventPicker((e) => ["live", "calculated"].includes(e.status));
-  if (!S.event) return (v.innerHTML = `<h2>Live scoring</h2><div class="card">No live events. Start live play on the League Day screen.</div>`);
-  let data;
-  const cacheKey = `gliq_group_${S.event}_${S.user}`;
-  const groupQ = S.group ? `?group=${S.group}` : "";
-  try { await syncScores(); data = await api(`/api/events/${S.event}/my-group${groupQ}`); localStorage.setItem(cacheKey, JSON.stringify(data)); }
-  catch (e) {
-    data = JSON.parse(localStorage.getItem(cacheKey) || "null");
-    if (!data) return (v.innerHTML = `<h2>Live scoring</h2><div class="row">${html}</div><div class="card">${esc(e.message)}</div>`);
-    toast("Offline — scores will sync when reception returns");
+async function scoreView(v, background = false) {
+  const draw = ++S.scoreDraw;
+  const { html } = await eventPicker((e) => ["live", "calculated"].includes(e.status), cachedApi);
+  const base = `/api/events/${S.event}/my-group`;
+  let data = null, problem = "";
+  if (S.event) {
+    if (!background) await syncScores();
+    try { data = await cachedApi(base + (S.group ? `?group=${S.group}` : "")); }
+    catch (e) { problem = e.offline ? "This group has not been opened on this device yet, so it needs a connection." : e.message; }
   }
-  // overlay unsynced local scores
-  const pending = queue().filter((x) => x.event === S.event);
+  if (draw !== S.scoreDraw || S.view !== "score" || (background && S.dirty)) return;  // a newer page or an edit took over
+  if (!S.event) return (v.innerHTML = `<h2>Live scoring</h2><div class="card">No live events. Start live play on the League Day screen.</div>`);
+  if (!data) {
+    v.innerHTML = `<h2>Live scoring</h2><div class="row" style="margin-bottom:1rem">${html}</div><div class="card"><p>${esc(problem)}</p>
+      ${S.group ? '<button id="myGrp">Back to the first group</button>' : ""}</div>`;
+    bindPicker("score");
+    if ($("#myGrp")) $("#myGrp").onclick = () => { S.group = null; go("score"); };
+    return;
+  }
+  S.dirty = false;
+  // overlay scores that have not reached the server
+  const pending = myQueue().filter((x) => x.event === S.event);
   pending.forEach((p) => { const c = data.cards.find((c) => c.golfer_id === p.golfer_id); if (c) c.holes[p.hole - 1].gross = p.gross; });
+  data.cards.forEach((c) => recalculate(c, data.scoring));
   if (S.scoreStartFor !== `${S.event}-${data.group}`) {  // first open: jump to the group's starting hole
     S.hole = parseInt(data.label, 10) || 1;
     S.scoreStartFor = `${S.event}-${data.group}`;
@@ -469,6 +552,7 @@ async function scoreView(v) {
   const n = data.cards[0].holes.length;
   const h = data.cards[0].holes[S.hole - 1];
   v.innerHTML = `<div class="row" style="margin-bottom:.75rem">${html}${groupSel}</div>
+    ${offlineNow() ? '<div class="notice" id="offlineNote"><b>No connection.</b> Keep scoring. Scores are saved on this device and sent when reception returns.</div>' : ""}
     <div class="hole-head"><button id="prevH" aria-label="Previous hole">‹</button>
       <div style="text-align:center"><div class="big">Hole ${h.hole}</div><div>Par ${h.par} · ${h.yardage ?? "—"} yds · SI ${h.stroke_index}</div>
       <div class="small">Group ${data.group} · ${S.hole}/${n}</div></div>
@@ -478,7 +562,7 @@ async function scoreView(v) {
       <div class="stepper"><button data-d="-1" data-g="${c.golfer_id}">−</button><span class="gross" id="g${c.golfer_id}" style="${ch.gross == null ? "opacity:.35" : ""}">${val}</span>
         <button data-d="1" data-g="${c.golfer_id}">+</button></div>
       <div class="calc"><span>Strokes <b>${ch.strokes}</b></span><span>Net <b>${ch.net ?? "—"}</b></span><span>Points <b>${ch.points ?? "—"}</b></span>
-        <span>Total points <b>${c.total_points}</b> / ${c.quota ?? "—"}</span>${isPending ? '<span class="badge">unsynced</span>' : ""}</div></div>`; }).join("")}
+        <span>Total points <b>${c.total_points}</b> / ${c.quota ?? "—"}</span>${isPending ? '<span class="badge">waiting to send</span>' : ""}</div></div>`; }).join("")}
     <div class="row"><button class="primary" id="saveH" style="flex:1;padding:1rem;font-size:1.1rem">Save hole ${h.hole} & next</button></div>
     ${totalsTable(data.cards)}
     <p class="muted small">Enter gross scores only. Handicap strokes, net scores, Dogfight points and skins are calculated automatically.</p>`;
@@ -487,24 +571,29 @@ async function scoreView(v) {
   const vals = {};
   data.cards.forEach((c) => { const ch = c.holes[S.hole - 1]; vals[c.golfer_id] = ch.gross ?? ch.par; });
   v.querySelectorAll(".stepper button").forEach((b) => (b.onclick = () => {
-    const g = b.dataset.g; vals[g] = Math.max(1, vals[g] + Number(b.dataset.d));
+    const g = b.dataset.g; vals[g] = Math.min(h.par + 10, Math.max(1, vals[g] + Number(b.dataset.d))); S.dirty = true;
     const span = $("#g" + g); span.textContent = vals[g]; span.style.opacity = 1;
   }));
   const move = (d) => { S.hole = ((S.hole - 1 + d + n) % n) + 1; go("score"); };
   $("#prevH").onclick = () => move(-1);
   $("#nextH").onclick = () => move(1);
-  $("#saveH").onclick = async () => {
+  $("#saveH").onclick = async (ev) => {
+    ev.currentTarget.disabled = true;  // one save per tap, even while a slow connection is tried
     const ts = new Date().toISOString();
-    data.cards.forEach((c) => enqueue({ event: S.event, golfer_id: c.golfer_id, hole: h.hole, gross: vals[c.golfer_id],
-      client_timestamp: ts, client_mutation_id: `${S.user}-${c.golfer_id}-${h.hole}-${ts}` }));
+    data.cards.forEach((c) => {
+      c.holes[S.hole - 1].gross = vals[c.golfer_id];
+      enqueue({ user: S.user, event: S.event, golfer_id: c.golfer_id, hole: h.hole, gross: vals[c.golfer_id],
+        client_timestamp: ts, client_mutation_id: `${S.user}-${c.golfer_id}-${h.hole}-${ts}` });
+    });
+    // keep the saved copies current, however this group was opened
+    [base, `${base}?group=${data.group}`].forEach((p) => { if (p === base + (S.group ? `?group=${S.group}` : "") || readCache(p)?.group === data.group) writeCache(p, data); });
+    S.dirty = false;
     const synced = await syncScores();
-    const complete = data.cards.every((c) => c.holes.every((x) => x.gross != null || x.hole === h.hole));
-    if (complete && synced) {  // last hole of the round: stay here and show the totals
-      await scoreView(v);
-      $("#totals")?.scrollIntoView({ block: "center" });
-      return toast("Round complete — all scores saved");
-    }
-    move(1);
+    if (!data.cards.every((c) => c.holes.every((x) => x.gross != null))) return S.view === "score" && move(1);
+    await scoreView(v);  // last hole of the round: stay here and show the totals
+    if (S.view !== "score") return;
+    $("#totals")?.scrollIntoView({ block: "center" });
+    toast(synced ? "Round complete — all scores saved" : `Round complete — ${myQueue().length} scores will be sent when reception returns`);
   };
 }
 
@@ -616,7 +705,7 @@ async function scheduleView(v) {
     api(`/api/organizations/${S.org}/seasons`), admin ? api("/api/courses") : Promise.resolve([])]);
   const courseOpts = courses.map((c) => `<option value="${c.id}">${esc(c.facility)} · ${esc(c.name)}</option>`).join("");
   const teeOpts = (cid, sel) => ((courses.find((c) => c.id === Number(cid)) || courses[0] || { tees: [] }).tees)
-    .map((t) => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.name)} ${t.course_rating}/${t.slope}</option>`).join("");
+    .map((t) => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(teeLabel(t))}</option>`).join("");
   const courseName = (id) => { const c = courses.find((x) => x.id === id); return c ? `${c.facility} · ${c.name}` : ""; };
   const editable = (e) => ["scheduled", "registration_open", "locked"].includes(e.status);
   let month = "";
@@ -629,7 +718,7 @@ async function scheduleView(v) {
         : admin && e.status === "cancelled" ? `<button class="small" data-delev="${e.id}">Delete</button>` : ""}</td></tr>`;
   }).join("");
   v.innerHTML = `<h2>Playing schedule <span class="pill">${events.length} dates</span></h2>
-    ${admin && !courses.length ? '<div class="card">Add a golf course first (POST /api/courses; see /docs).</div>' : ""}
+    ${admin && !courses.length ? '<div class="card">Add a golf course on the Courses tab first.</div>' : ""}
     ${admin && courses.length ? `
     <div class="card"><h3 style="margin-top:0">Set up a recurring weekly schedule</h3>
       <div class="row">
@@ -796,6 +885,124 @@ async function adminView(v) {
   $("#gqGo").onclick = () => search().catch((e) => toast(e.message, true));
 }
 
-const VIEWS = { home: homeView, roster: rosterView, schedule: scheduleView, day: dayView, score: scoreView, board: boardView, rules: rulesView, admin: adminView };
+/* ---------------- golf courses ---------------- */
+const STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
+
+async function coursesView(v) {
+  if (!isAdmin()) return (v.innerHTML = '<div class="card">Only administrators can add courses.</div>');
+  const [courses, info] = await Promise.all([api("/api/courses"), api("/api/courses/directory")]);
+  const place = (c) => [c.city, c.state].filter(Boolean).join(", ");
+  v.innerHTML = `<h2>Golf courses <span class="pill">${courses.length} ready to play</span></h2>
+    <div class="card"><h3 style="margin-top:0">Find a course to add</h3>
+      ${info.courses ? "" : `<p>The US course list has not been loaded yet. ${S.me.is_superadmin ? "Use the button below to load it." : "Ask your Super Administrator to load it."} You can still search online.</p>`}
+      <div class="row"><input id="cq" placeholder="Course name or city" style="flex:1 1 14rem">
+        <select id="cState" aria-label="State"><option value="">All states</option>${STATES.map((s) => `<option>${s}</option>`).join("")}</select>
+        <button class="primary" id="cGo">Search</button><button id="cOnline" title="Looks for newer courses on OpenGolfAPI">Search online</button></div>
+      <div id="cRes"></div>
+      <p class="muted small">${info.courses ? `${info.courses.toLocaleString()} US courses · release ${esc(info.release)} · ` : ""}Course data ${esc(info.attribution)}
+        (<a href="https://opengolfapi.org/attribution" target="_blank" rel="noopener">sources</a>).</p>
+      <div class="row"><button class="small" id="cHand18">Enter 18 holes by hand</button><button class="small" id="cHand9">Enter 9 holes by hand</button>
+        ${S.me.is_superadmin ? `<button class="small" id="cLoad">${info.courses ? "Update" : "Load"} US course list</button>` : ""}</div></div>
+    <div id="cEdit"></div>
+    <h3>Courses you can schedule</h3>
+    <div class="card scroll"><table><tr><th>Course</th><th class="hide-sm">Location</th><th class="num">Par</th><th>Tees (rating/slope)</th></tr>
+      ${courses.map((c) => `<tr><td>${esc(c.facility)} · ${esc(c.name)}</td><td class="hide-sm">${esc(c.city || "")}</td>
+        <td class="num">${c.holes.reduce((t, h) => t + h.par, 0)}</td><td class="small">${c.tees.map((t) => esc(teeLabel(t))).join(" · ")}</td></tr>`).join("")
+        || '<tr><td colspan="4" class="muted">None yet. Search above to add your first course.</td></tr>'}</table></div>`;
+
+  let shown = [];
+  const search = async (online, more) => {
+    const q = $("#cq").value.trim(), state = $("#cState").value;
+    if (!q && !state) return toast("Enter a course name or city, or choose a state", true);
+    if (!more) { shown = []; $("#cRes").innerHTML = '<p class="muted">Searching…</p>'; }
+    const r = await api(`/api/courses/directory?q=${encodeURIComponent(q)}&state=${state}&online=${online}&offset=${shown.length}`);
+    shown = shown.concat(r.results);
+    $("#cRes").innerHTML = `<p class="small">${r.total.toLocaleString()} found${online ? " online" : ""}</p>
+      <div class="scroll"><table>${shown.map((c) => `<tr><td><b>${esc(c.name)}</b><br><span class="muted small">${esc(place(c))}</span></td>
+        <td class="small">${[[9, 18, 27, 36].includes(c.holes_count) && `${c.holes_count} holes`, c.par && `par ${c.par}`, c.kind].filter(Boolean).map(esc).join(" · ")}</td>
+        <td class="num">${c.added_course_id ? '<span class="pill">Added</span>' : `<button class="small" data-pick="${esc(c.source_id)}">Add</button>`}</td></tr>`).join("")
+        || '<tr><td class="muted">Nothing matched. Check the spelling, try Search online, or enter the course by hand.</td></tr>'}</table></div>
+      ${shown.length < r.total && r.results.length ? '<button class="small" id="cMore">Show more</button>' : ""}`;
+    if ($("#cMore")) $("#cMore").onclick = (e) => busy(e.currentTarget, () => search(online, true));
+    v.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => busy(b, async () =>
+      courseEditor($("#cEdit"), await api(`/api/courses/directory/${b.dataset.pick}`)))));
+  };
+  $("#cGo").onclick = (e) => busy(e.currentTarget, () => search(false));
+  $("#cOnline").onclick = (e) => busy(e.currentTarget, () => search(true));
+  $("#cq").onkeydown = (e) => { if (e.key === "Enter") $("#cGo").click(); };
+  const byHand = (n) => courseEditor($("#cEdit"), { issues: [], course_name: `${n} holes`, tees: [],
+    holes: Array.from({ length: n }, (_, i) => ({ number: i + 1, par: null, stroke_index: null })) });
+  $("#cHand18").onclick = () => byHand(18);
+  $("#cHand9").onclick = () => byHand(9);
+  if ($("#cLoad")) $("#cLoad").onclick = (e) => busy(e.currentTarget, async () => {
+    toast("Downloading the course list…");
+    const r = await api("/api/courses/directory/load", { method: "POST" });
+    toast(`${r.courses.toLocaleString()} courses loaded`); go("courses");
+  });
+}
+
+async function busy(button, fn) {
+  button.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message, true); }
+  button.disabled = false;
+}
+
+/* Review form: an administrator checks every course against its scorecard before it can be scheduled. */
+function courseEditor(el, d) {
+  const tees = d.tees.length ? d.tees : [{ name: "", gender: "M", yardages: {} }];
+  const val = (x) => esc(x ?? "");
+  el.innerHTML = `<div class="card" id="courseForm"><h3 style="margin-top:0">${d.source_id ? `Check and save: ${esc(d.facility_name)}` : "New course"}</h3>
+    ${d.issues.length ? `<div class="notice"><b>Please check these against the scorecard:</b><ul>${d.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>` : ""}
+    <p class="muted small">Course rating, slope and hole handicaps decide how many strokes every golfer gets, so compare them with the club's scorecard.</p>
+    <div class="grid"><label>Facility<input id="ceFac" value="${val(d.facility_name)}"></label><label>Course name<input id="ceName" value="${val(d.course_name)}"></label>
+      <label>City<input id="ceCity" value="${val(d.city)}"></label><label>State<input id="ceState" maxlength="10" value="${val(d.region_code)}"></label></div>
+    <h3>Holes <span class="pill" id="cePar"></span></h3>
+    <div class="scroll"><table class="holes"><tr><th>Hole</th>${d.holes.map((h) => `<th class="num">${h.number}</th>`).join("")}</tr>
+      <tr><td>Par</td>${d.holes.map((h) => `<td><input inputmode="numeric" aria-label="Par, hole ${h.number}" data-par="${h.number}" value="${val(h.par)}"></td>`).join("")}</tr>
+      <tr><td>Handicap</td>${d.holes.map((h) => `<td><input inputmode="numeric" aria-label="Handicap, hole ${h.number}" data-si="${h.number}" value="${val(h.stroke_index)}"></td>`).join("")}</tr></table></div>
+    <h3>Tees</h3><div class="scroll"><table id="ceTees"></table></div>
+    <div class="row" style="margin-top:.5rem"><button class="small" id="ceAddTee">+ Add tee</button></div>
+    <div class="row" style="margin-top:1rem"><button class="primary" id="ceSave">Save course</button><button id="ceCancel">Cancel</button></div></div>`;
+  const num = (i) => (i.value.trim() === "" ? null : Number(i.value));
+  const pars = () => [...el.querySelectorAll("[data-par]")].map(num);
+  const total = () => pars().reduce((t, p) => t + (p || 0), 0);
+  const mark = () => {
+    el.querySelectorAll(".holes input, #ceTees input").forEach((i) => i.classList.toggle("bad", i.value.trim() === "" || (i.dataset.t !== "name" && isNaN(Number(i.value)))));
+    const seen = {};
+    el.querySelectorAll("[data-si]").forEach((i) => { if (i.value.trim()) (seen[Number(i.value)] ||= []).push(i); });
+    Object.values(seen).filter((s) => s.length > 1).flat().forEach((i) => i.classList.add("bad"));
+    $("#cePar").textContent = `Par ${total()}`;
+  };
+  const readTees = () => el.querySelectorAll("#ceTees [data-t]").forEach((i) => {
+    tees[i.dataset.i][i.dataset.t] = ["name", "gender"].includes(i.dataset.t) ? i.value.trim() : num(i); });
+  const drawTees = () => {
+    $("#ceTees").innerHTML = `<tr><th>Name</th><th>For</th><th>Course rating</th><th>Slope</th><th>Par</th><th></th></tr>
+      ${tees.map((t, i) => { const f = (k, size, label) => `<td><input data-t="${k}" data-i="${i}" size="${size}" aria-label="${label}" value="${val(t[k])}"></td>`;
+        return `<tr>${f("name", 12, "Tee name")}<td><select data-t="gender" data-i="${i}" aria-label="Rated for"><option value="M">Men</option><option value="F" ${t.gender === "F" ? "selected" : ""}>Women</option></select></td>
+          ${f("course_rating", 5, "Course rating")}${f("slope", 4, "Slope")}${f("par", 3, "Tee par")}
+          <td><button class="small" data-rm="${i}">Remove</button></td></tr>`; }).join("")}`;
+    el.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { readTees(); tees.splice(Number(b.dataset.rm), 1); drawTees(); }));
+    mark();
+  };
+  drawTees();
+  $("#courseForm").addEventListener("input", mark);
+  $("#ceAddTee").onclick = () => { readTees(); tees.push({ name: "", gender: "M", par: total() || null, yardages: {} }); drawTees(); };
+  $("#ceCancel").onclick = () => (el.innerHTML = "");
+  $("#ceSave").onclick = (e) => busy(e.currentTarget, async () => {
+    readTees(); mark();
+    if (!$("#ceFac").value.trim() || !$("#ceName").value.trim()) throw new Error("Enter the facility and course name");
+    if (!tees.length) throw new Error("Add at least one tee");
+    if (el.querySelector(".bad")) throw new Error("Fill in or correct the boxes outlined in red. Tees you don't play can be removed.");
+    const si = [...el.querySelectorAll("[data-si]")].map(num), p = pars();
+    const text = (id) => $("#" + id).value.trim() || null;
+    const c = await api("/api/courses", { method: "POST", json: { source_id: d.source_id || null, facility_name: text("ceFac"), course_name: text("ceName"),
+      city: text("ceCity"), region_code: text("ceState")?.toUpperCase() || null, address: d.address || null, phone: d.phone || null, website: d.website || null,
+      holes: p.map((par, i) => ({ number: i + 1, par, stroke_index: si[i] })), tees } });
+    toast(`${c.facility} is ready to schedule`); go("courses");
+  });
+  el.scrollIntoView({ block: "start" });
+}
+
+const VIEWS = { home: homeView, courses: coursesView, roster: rosterView, schedule: scheduleView, day: dayView, score: scoreView, board: boardView, rules: rulesView, admin: adminView };
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 boot();

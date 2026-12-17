@@ -3,6 +3,7 @@
     python -m golfleagueiq.manage make-superadmin EMAIL [FIRST LAST]   grant Super Administrator
     python -m golfleagueiq.manage revoke-superadmin EMAIL
     python -m golfleagueiq.manage list-superadmins
+    python -m golfleagueiq.manage load-courses [FILE]      load the US golf course database (OpenGolfAPI release)
 
 The first Super Administrator can only be created here (on the server), never through the API.
 """
@@ -10,19 +11,27 @@ The first Super Administrator can only be created here (on the server), never th
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from sqlalchemy import func, select
 
 from .db import SessionLocal, init_db
 from .models import Golfer
+from .services import course_directory
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("make-superadmin", "revoke-superadmin", "list-superadmins"):
+    if not argv or argv[0] not in ("make-superadmin", "revoke-superadmin", "list-superadmins", "load-courses"):
         print(__doc__)
         return 1
     init_db()
     s = SessionLocal()
+    if argv[0] == "load-courses":
+        data, release = (Path(argv[1]).read_bytes(), Path(argv[1]).name[:40]) if len(argv) > 1 else course_directory.fetch_release()
+        n = course_directory.load_directory(s, data, release)
+        s.commit()
+        print(f"Loaded {n:,} courses from OpenGolfAPI {release}. {course_directory.ATTRIBUTION}")
+        return 0
     if argv[0] == "list-superadmins":
         for g in s.scalars(select(Golfer).where(Golfer.is_superadmin.is_(True))):
             print(f"{g.id}\t{g.full_name}\t{g.email}")
