@@ -416,6 +416,34 @@ async function syncScores() {
 window.addEventListener("online", () => syncScores().then((ok) => ok && S.view === "score" && go("score")));
 setInterval(() => queue().length && navigator.onLine && syncScores(), 20000);
 
+/* Running totals for a scorecard. Net and points come from the server, so they lag behind unsynced holes. */
+function cardTotals(card) {
+  const sum = (holes, k) => holes.reduce((t, h) => t + (h[k] ?? 0), 0);
+  const played = card.holes.filter((h) => h.gross != null);
+  return {
+    thru: played.length, complete: played.length === card.holes.length,
+    out: sum(card.holes.slice(0, 9), "gross"), in: sum(card.holes.slice(9), "gross"),
+    gross: sum(played, "gross"), toPar: sum(played, "gross") - sum(played, "par"),
+    net: played.every((h) => h.net != null) ? sum(played, "net") : null,
+  };
+}
+const toParText = (n) => (n > 0 ? `+${n}` : n < 0 ? String(n) : "E");
+
+function totalsTable(cards) {
+  const back9 = cards[0].holes.length > 9;
+  const totals = cards.map(cardTotals);
+  const done = totals.every((t) => t.complete);
+  return `<div class="card scroll" id="totals"><h3 style="margin-top:0">Totals ${done ? '<span class="pill">Round complete</span>' : ""}</h3>
+    <table><tr><th>Golfer</th><th class="num hide-sm">Thru</th>${back9 ? '<th class="num">Out</th><th class="num">In</th>' : ""}<th class="num">Gross</th>
+      <th class="num hide-sm">To par</th><th class="num">Net</th><th class="num">Points</th><th class="num">Vs quota</th></tr>
+    ${cards.map((c, i) => { const t = totals[i]; const none = !t.thru;
+      return `<tr><td>${esc(c.name)}</td><td class="num hide-sm">${t.complete ? "F" : t.thru}</td>
+        ${back9 ? `<td class="num">${t.out || "—"}</td><td class="num">${t.in || "—"}</td>` : ""}
+        <td class="num"><b>${none ? "—" : t.gross}</b></td><td class="num hide-sm">${none ? "—" : toParText(t.toPar)}</td>
+        <td class="num">${none || t.net == null ? "—" : t.net}</td><td class="num">${c.total_points}</td>
+        <td class="num">${c.quota == null ? "—" : signed(c.total_points - c.quota)}</td></tr>`; }).join("")}</table></div>`;
+}
+
 async function scoreView(v) {
   const { html } = await eventPicker((e) => ["live", "calculated"].includes(e.status));
   if (!S.event) return (v.innerHTML = `<h2>Live scoring</h2><div class="card">No live events. Start live play on the League Day screen.</div>`);
@@ -449,8 +477,9 @@ async function scoreView(v) {
       <div class="stepper"><button data-d="-1" data-g="${c.golfer_id}">−</button><span class="gross" id="g${c.golfer_id}" style="${ch.gross == null ? "opacity:.35" : ""}">${val}</span>
         <button data-d="1" data-g="${c.golfer_id}">+</button></div>
       <div class="calc"><span>Strokes <b>${ch.strokes}</b></span><span>Net <b>${ch.net ?? "—"}</b></span><span>Points <b>${ch.points ?? "—"}</b></span>
-        <span>Total <b>${c.total_points}</b> / ${c.quota ?? "—"}</span>${isPending ? '<span class="badge">unsynced</span>' : ""}</div></div>`; }).join("")}
+        <span>Total points <b>${c.total_points}</b> / ${c.quota ?? "—"}</span>${isPending ? '<span class="badge">unsynced</span>' : ""}</div></div>`; }).join("")}
     <div class="row"><button class="primary" id="saveH" style="flex:1;padding:1rem;font-size:1.1rem">Save hole ${h.hole} & next</button></div>
+    ${totalsTable(data.cards)}
     <p class="muted small">Enter gross scores only. Handicap strokes, net scores, Dogfight points and skins are calculated automatically.</p>`;
   bindPicker("score");
   if ($("#grpSel")) $("#grpSel").onchange = (e) => { S.group = Number(e.target.value); go("score"); };
@@ -467,7 +496,13 @@ async function scoreView(v) {
     const ts = new Date().toISOString();
     data.cards.forEach((c) => enqueue({ event: S.event, golfer_id: c.golfer_id, hole: h.hole, gross: vals[c.golfer_id],
       client_timestamp: ts, client_mutation_id: `${S.user}-${c.golfer_id}-${h.hole}-${ts}` }));
-    await syncScores();
+    const synced = await syncScores();
+    const complete = data.cards.every((c) => c.holes.every((x) => x.gross != null || x.hole === h.hole));
+    if (complete && synced) {  // last hole of the round: stay here and show the totals
+      await scoreView(v);
+      $("#totals")?.scrollIntoView({ block: "center" });
+      return toast("Round complete — all scores saved");
+    }
     move(1);
   };
 }
