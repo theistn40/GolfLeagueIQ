@@ -28,6 +28,14 @@ def create_app() -> FastAPI:
     for r in (organizations.router, courses.router, events.router, golfers.router, admin.router):
         app.include_router(r)
 
+    @app.middleware("http")
+    async def revalidate_web_files(request, call_next):
+        """Make browsers check for updated pages, styles and scripts instead of showing old copies."""
+        response = await call_next(request)
+        if not request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
     @app.get("/api/health", tags=["system"])
     def health():
         return {"status": "ok", "version": __version__}

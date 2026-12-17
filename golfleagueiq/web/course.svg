@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 600" preserveAspectRatio="xMidYMax slice">
+  <!-- One hole: tee box far left, fairway sweeping right, green and flag far right.
+       Page content is centred, so x 0-185 and 1415-1600 stay clear of the text boxes on wide screens. -->
+  <defs>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d3e3d9"/><stop offset="1" stop-color="#c3d9c8"/></linearGradient>
+    <linearGradient id="rough" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b0cfb1"/><stop offset="1" stop-color="#83b286"/></linearGradient>
+    <linearGradient id="fw" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#a9d3a0"/><stop offset="1" stop-color="#c4e0bb"/></linearGradient>
+    <path id="fairway" d="M150 600C300 478 640 452 900 424S1290 372 1418 346L1462 366C1330 412 1180 452 1010 490S700 560 640 600Z"/>
+    <clipPath id="clip"><use href="#fairway"/></clipPath>
+  </defs>
+  <!-- distant hills and tree line -->
+  <path fill="url(#far)" d="M0 270C200 190 380 200 600 250S1050 290 1260 240 1500 215 1600 235V600H0Z"/>
+  <g fill="#b3ceb9">
+    <ellipse cx="30" cy="318" rx="46" ry="54"/><ellipse cx="104" cy="328" rx="38" ry="42"/><ellipse cx="182" cy="322" rx="50" ry="56"/>
+    <ellipse cx="268" cy="336" rx="36" ry="38"/><ellipse cx="1236" cy="292" rx="40" ry="44"/><ellipse cx="1310" cy="282" rx="48" ry="54"/>
+    <ellipse cx="1388" cy="292" rx="38" ry="40"/><ellipse cx="1592" cy="284" rx="34" ry="42"/>
+  </g>
+  <path fill="url(#rough)" d="M0 366C240 322 480 336 760 346S1260 322 1600 304V600H0Z"/>
+  <!-- fairway with mowing stripes -->
+  <use href="#fairway" fill="url(#fw)"/>
+  <g clip-path="url(#clip)" fill="#fff" opacity=".2">
+    <path d="M250 600 420 440h110L400 600Z"/><path d="M560 600 660 420h90L720 600Z"/><path d="M850 560 870 410h75L985 540Z"/>
+    <path d="M1080 500 1035 395h65L1170 480Z"/><path d="M1250 460 1185 370h52L1310 440Z"/><path d="M1370 420 1312 350h40L1410 400Z"/>
+  </g>
+  <!-- green, bunkers and flag -->
+  <ellipse cx="1502" cy="354" rx="94" ry="20" fill="#a4cb9f"/>
+  <ellipse cx="1502" cy="350" rx="90" ry="18" fill="#d6eccd"/>
+  <path fill="#eee5cb" d="M1416 384c10-11 38-13 56-6s20 16-4 19-62-2-52-13Z"/>
+  <path fill="#eee5cb" d="M1552 384c8-8 28-9 40-4s14 11-3 13-45-1-37-9Z"/>
+  <ellipse cx="1506" cy="349" rx="8" ry="2.6" fill="#5f8c66"/>
+  <path stroke="#6d8f76" stroke-width="3.5" stroke-linecap="round" d="M1506 349V226"/>
+  <path fill="#d47a6a" d="M1508 228c20-8 32 10 56 2v36c-24 8-36-10-56-2Z"/>
+  <circle cx="1466" cy="351" r="3.4" fill="#fff"/>
+  <!-- tee box: raised deck, markers, sign and teed ball -->
+  <path fill="#7fae80" d="M10 528 40 470H150L184 528V544H10Z"/>
+  <path fill="#cfe8c4" d="M10 528 40 470H150L184 528Z"/>
+  <path fill="#fff" opacity=".3" d="M54 528 72 470H98L92 528ZM134 528 122 470H148L176 528Z"/>
+  <path stroke="#a98f6b" stroke-width="5" stroke-linecap="round" d="M30 486V432"/>
+  <rect x="12" y="410" width="38" height="30" rx="5" fill="#2e7047"/>
+  <text x="31" y="432" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#fff">1</text>
+  <g><ellipse cx="58" cy="511" rx="9" ry="3" fill="#8fbd8c"/><circle cx="58" cy="504" r="7" fill="#d47a6a"/>
+     <ellipse cx="150" cy="511" rx="9" ry="3" fill="#8fbd8c"/><circle cx="150" cy="504" r="7" fill="#d47a6a"/></g>
+  <ellipse cx="106" cy="513" rx="10" ry="3" fill="#8fbd8c"/>
+  <path fill="#c9a877" d="M100 498h12l-4 5v10h-4v-10Z"/>
+  <circle cx="106" cy="491" r="8" fill="#fff" stroke="#b9c7bc"/>
+</svg>

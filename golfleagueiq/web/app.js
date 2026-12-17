@@ -89,6 +89,7 @@ function isLeagueAdmin() { return !!S.me?.is_superadmin || orgRoles().includes("
 function go(view) {
   S.view = view; clearInterval(S.timer);
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  $("#tabs button.active")?.scrollIntoView({ block: "nearest", inline: "center" });
   const v = $("#view");
   v.innerHTML = '<p class="muted">Loading…</p>';
   VIEWS[view](v).catch((e) => { v.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
