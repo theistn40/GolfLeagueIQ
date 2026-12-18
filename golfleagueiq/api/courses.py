@@ -16,7 +16,7 @@ from ..models import (
     OrganizationMembership, Region,
 )
 from ..security import audit, current_user
-from ..services import course_directory
+from ..services import course_directory, course_edit
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
 
@@ -37,6 +37,7 @@ class HoleIn(BaseModel):
 
 
 class TeeIn(BaseModel):
+    id: int | None = None  # an existing tee, when editing a course
     name: str = Field(min_length=1, max_length=40)
     color: str | None = Field(None, max_length=20)
     gender: str = Field("M", pattern="^[MF]$")
@@ -77,13 +78,29 @@ class CourseIn(BaseModel):
 
 def _course_dict(c: GolfCourse) -> dict:
     f = c.facility
-    return {"id": c.id, "name": c.name, "facility": f.name, "city": f.city, "address": f.address,
+    return {"id": c.id, "name": c.name, "facility": f.name, "city": f.city, "region_code": f.region.code if f.region else None, "address": f.address,
             "phone": f.phone, "website": f.website, "holes_count": c.holes_count, "revision": c.revision,
             "effective_date": c.effective_date,
             "holes": [{"number": h.number, "par": h.par, "stroke_index": h.stroke_index} for h in c.holes],
             "tees": [{"id": t.id, "name": t.name, "color": t.color, "gender": t.gender,
                       "course_rating": t.course_rating, "slope": t.slope, "par": t.par, "yardages": t.yardages}
                      for t in c.tees]}
+
+
+def _region(session: Session, body: CourseIn) -> Region | None:
+    country = session.scalar(select(Country).where(Country.code == body.country_code))
+    if country is None:
+        country = Country(code=body.country_code, name=body.country_code)
+        session.add(country)
+        session.flush()
+    if not body.region_code:
+        return None
+    region = session.scalar(select(Region).where(Region.country_id == country.id, Region.code == body.region_code))
+    if region is None:
+        region = Region(country_id=country.id, code=body.region_code, name=body.region_name or body.region_code)
+        session.add(region)
+        session.flush()
+    return region
 
 
 @router.post("")
@@ -93,18 +110,7 @@ def create_course(body: CourseIn, user: Golfer = Depends(course_admin), session:
     if source_id and session.scalar(select(CourseSource).where(
             CourseSource.source == course_directory.SOURCE, CourseSource.source_id == source_id)):
         raise HTTPException(409, "That course has already been added")
-    country = session.scalar(select(Country).where(Country.code == body.country_code))
-    if country is None:
-        country = Country(code=body.country_code, name=body.country_code)
-        session.add(country)
-        session.flush()
-    region = None
-    if body.region_code:
-        region = session.scalar(select(Region).where(Region.country_id == country.id, Region.code == body.region_code))
-        if region is None:
-            region = Region(country_id=country.id, code=body.region_code, name=body.region_name or body.region_code)
-            session.add(region)
-            session.flush()
+    region = _region(session, body)
     facility = session.scalar(select(GolfFacility).where(GolfFacility.name == body.facility_name,
                                                          GolfFacility.city == body.city))
     if facility is None:
@@ -115,7 +121,7 @@ def create_course(body: CourseIn, user: Golfer = Depends(course_admin), session:
     course = GolfCourse(facility_id=facility.id, name=body.course_name, holes_count=len(body.holes),
                         effective_date=body.effective_date)
     course.holes = [CourseHole(**h.model_dump()) for h in body.holes]
-    course.tees = [CourseTee(**t.model_dump()) for t in body.tees]
+    course.tees = [CourseTee(**t.model_dump(exclude={"id"})) for t in body.tees]
     session.add(course)
     session.flush()
     if source_id:
@@ -182,6 +188,21 @@ def get_course(course_id: int, session: Session = Depends(get_session), user: Go
     if c is None:
         raise HTTPException(404, "Course not found")
     return _course_dict(c)
+
+
+@router.put("/{course_id}")
+def edit_course(course_id: int, body: CourseIn, user: Golfer = Depends(course_admin), session: Session = Depends(get_session)):
+    """Correct a saved course. Rounds already started keep the numbers they were played with."""
+    c = session.get(GolfCourse, course_id)
+    if c is None:
+        raise HTTPException(404, "Course not found")
+    out = course_edit.update_course(session, c, user, [h.model_dump() for h in body.holes],
+                                    [t.model_dump() for t in body.tees], body.course_name)
+    region = _region(session, body)
+    c.facility.name, c.facility.city, c.facility.region_id = body.facility_name, body.city, region.id if region else None
+    session.commit()
+    session.refresh(c.facility)
+    return {**_course_dict(out["course"]), "new_revision": out["new_revision"], "dates_reopened": out["dates_reopened"]}
 
 
 class CourseRequestIn(BaseModel):

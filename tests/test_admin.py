@@ -32,8 +32,8 @@ def test_superadmin_appoints_league_admin(client, superadmin, admin):
     # an existing golfer (matched by email) becomes a second administrator
     r = client.post(f"/api/admin/organizations/{oid}/administrators", headers=superadmin, json={"email": "admin@example.com"})
     assert r.status_code == 200 and "league_admin" in r.json()["roles"]
-    # non-super-admins cannot use the admin API, or grant/revoke League Administrator themselves
-    assert client.get("/api/admin/organizations", headers=pat).status_code == 403
+    # a League Administrator sees only their own league, and cannot grant/revoke League Administrator themselves
+    assert [o["id"] for o in client.get("/api/admin/organizations", headers=pat).json()] == [oid]
     m = client.post(f"/api/organizations/{oid}/members", headers=pat, json={"first_name": "A", "last_name": "B"}).json()
     r = client.patch(f"/api/organizations/{oid}/members/{m['golfer_id']}", headers=pat, json={"roles": ["golfer", "league_admin"]})
     assert r.status_code == 403

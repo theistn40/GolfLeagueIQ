@@ -62,4 +62,11 @@ create policy golfers_admin on public.golfers for select using (exists (
   select 1 from public.organization_memberships m
   where m.golfer_id = golfers.id and public.has_org_role(m.organization_id, array['league_admin'])));
 
+-- phone scoring links are secrets: no policy, so only the FastAPI service can read them
+alter table public.scoring_links enable row level security;
+-- substitutes, message board and photos: read and written only through the FastAPI service, which checks the league
+alter table public.substitute_requests enable row level security;
+alter table public.league_messages enable row level security;
+alter table public.league_photos enable row level security;
+
 -- all writes go through the FastAPI service (service-role key), so no insert/update policies are granted.

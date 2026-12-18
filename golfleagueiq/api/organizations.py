@@ -165,6 +165,8 @@ def add_member(org_id: int, body: MemberIn, user: Golfer = Depends(current_user)
     _guard_admin_role(user, [], body.roles)
     org_svc.check_roster_capacity(session, org, 1)
     org_svc.check_admin_capacity(session, org, body.roles, None)
+    if body.golfer_id and not user.is_superadmin:  # an account number is not proof of knowing the golfer
+        raise HTTPException(403, "Add the golfer by name and email")
     existed = bool(body.golfer_id) or bool(body.email and session.scalar(
         select(Golfer).where(func.lower(Golfer.email) == body.email.strip().lower())))
     # a golfer who already has an account (same email) joins with their universal profile
@@ -397,7 +399,7 @@ def list_events(org_id: int, user: Golfer = Depends(current_user), session: Sess
     get_org(session, user, org_id)
     evs = session.scalars(select(Event).where(Event.organization_id == org_id).order_by(Event.start_at)).all()
     return [{"id": e.id, "name": e.name, "start_at": e.start_at, "status": e.status,
-             "course": e.course.name, "registered": sum(1 for r in e.registrations if r.status == "confirmed")}
+             "signup_deadline": league_day.signup_deadline(e), "course": e.course.name, "registered": sum(1 for r in e.registrations if r.status == "confirmed")}
             for e in evs]
 
 
@@ -415,6 +417,9 @@ class TransactionIn(BaseModel):
 @router.post("/{org_id}/transactions")
 def add_transaction(org_id: int, body: TransactionIn, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     get_org(session, user, org_id, "manage_finances")
+    if body.golfer_id and not session.scalar(select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == org_id, OrganizationMembership.golfer_id == body.golfer_id)):
+        raise HTTPException(400, "That golfer is not in this league")
     t = FinancialTransaction(organization_id=org_id, **body.model_dump(exclude_none=True))
     session.add(t)
     session.flush()

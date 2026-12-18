@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ..db import get_session
+from ..db import Base, get_session
 from ..models import (
-    AuditLog, EventRegistration, FinancialTransaction, Golfer, HoleScore, Notification, Organization,
+    AuditLog, Event, EventRegistration, FinancialTransaction, Golfer, HoleScore, Notification, Organization,
     OrganizationMembership, Pairing, PlayerStatistic, Round,
 )
 from ..security import audit, current_user
@@ -33,14 +33,54 @@ def _admin_dict(m: OrganizationMembership) -> dict:
 
 
 @router.get("/organizations")
-def all_organizations(user: Golfer = Depends(superadmin), session: Session = Depends(get_session)):
+def all_organizations(user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+    """The Super Administrator sees every league; a League Administrator sees only the leagues they run."""
+    orgs = select(Organization).order_by(Organization.name)
+    if not user.is_superadmin:
+        mine = [m.organization_id for m in session.scalars(select(OrganizationMembership).where(
+            OrganizationMembership.golfer_id == user.id)) if "league_admin" in (m.roles or []) and m.status != "inactive"]
+        if not mine:
+            raise HTTPException(403, "Administrators only")
+        orgs = orgs.where(Organization.id.in_(mine))
     out = []
-    for org in session.scalars(select(Organization).order_by(Organization.name)):
+    for org in session.scalars(orgs):
         out.append({"id": org.id, "name": org.name, "kind": org.kind, "plan": org.plan,
                     "members": org_svc.active_member_count(session, org.id),
                     "max_golfers": org_svc.plan_limits(session, org)["max_golfers"],
+                    "playing_dates": session.scalar(select(func.count()).select_from(Event).where(Event.organization_id == org.id)),
+                    "rounds": session.scalar(select(func.count()).select_from(Round).where(Round.organization_id == org.id)),
                     "administrators": [_admin_dict(m) for m in org_svc.league_admins(session, org.id)]})
     return out
+
+
+@router.delete("/organizations/{org_id}")
+def delete_league(org_id: int, confirm_name: str, user: Golfer = Depends(superadmin), session: Session = Depends(get_session)):
+    """Permanently delete a league with its roster, schedule, scores, money records, messages and photos.
+    The golfers' accounts stay, as do their memberships in other leagues."""
+    org = session.get(Organization, org_id)
+    if org is None:
+        raise HTTPException(404, "Organization not found")
+    if confirm_name.strip().lower() != org.name.strip().lower():
+        raise HTTPException(400, "Type the league's name exactly to confirm")
+    events = select(Event.id).where(Event.organization_id == org_id)
+    rounds = select(Round.id).where(Round.organization_id == org_id)
+    pairings = select(Pairing.id).where(Pairing.event_id.in_(events))
+    for table in reversed(Base.metadata.sorted_tables):  # children before parents
+        cols = table.c
+        if "organization_id" in cols and cols.organization_id.nullable:  # history kept, unlinked from the league
+            session.execute(update(table).where(cols.organization_id == org_id).values(organization_id=None))
+        elif "organization_id" in cols:
+            session.execute(delete(table).where(cols.organization_id == org_id))
+        elif "event_id" in cols:
+            session.execute(delete(table).where(cols.event_id.in_(events)))
+        elif "round_id" in cols:
+            session.execute(delete(table).where(cols.round_id.in_(rounds)))
+        elif "pairing_id" in cols:
+            session.execute(delete(table).where(cols.pairing_id.in_(pairings)))
+    session.execute(delete(Organization).where(Organization.id == org_id))
+    audit(session, None, user, "delete", "organization", org_id, {"name": org.name})
+    session.commit()
+    return {"ok": True, "deleted": org.name}
 
 
 class AdminPerson(BaseModel):

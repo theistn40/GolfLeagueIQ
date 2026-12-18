@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import CourseTee, Event, Golfer, Pairing, RecurringSchedule
+from ..models import CourseTee, Event, Golfer, Pairing, RecurringSchedule, Season
 from ..security import audit
 from .notify import notify
 
@@ -72,18 +72,37 @@ def future_events(session: Session, sched: RecurringSchedule) -> list[Event]:
 
 
 def update_schedule(session: Session, sched: RecurringSchedule, actor: Golfer, changes: dict) -> dict:
-    """Change a recurring schedule; every future, unstarted date follows the change."""
+    """Change a recurring schedule; every future, unstarted date follows the change.
+
+    Dates stay in their own week. A date the new weekday pushes outside the season is deleted, but only after
+    confirmation; one that would land in the past stays where it is.
+    """
+    confirmed = changes.pop("remove_outside_season", False)
     if "course_id" in changes or "tee_id" in changes:
         tee = session.get(CourseTee, changes.get("tee_id", sched.tee_id))
         if tee is None or tee.course_id != changes.get("course_id", sched.course_id):
             raise HTTPException(400, "Tee set does not belong to the course")
     day_shift = (changes["weekday"] - sched.weekday) if "weekday" in changes else 0
+    hh, mm = map(int, changes.get("start_time", sched.start_time).split(":"))
+    season = session.get(Season, sched.season_id) if sched.season_id else None
+    moves = [(ev, (ev.start_at + timedelta(days=day_shift)).replace(hour=hh, minute=mm)) for ev in future_events(session, sched)]
+    outside = [ev for ev, start in moves if day_shift and season and not season.start_date <= start.date() <= season.end_date]
+    if outside and not confirmed:
+        dates = ", ".join(f"{ev.start_at:%b} {ev.start_at.day}" for ev in outside)
+        raise HTTPException(409, {"confirm": "remove_outside_season", "message":
+                                  f"The new day falls outside the season ({season.start_date:%b} {season.start_date.day} to "
+                                  f"{season.end_date:%b} {season.end_date.day}, {season.end_date.year}) for the week of: {dates}."})
     for k, v in changes.items():
         setattr(sched, k, v)
-    hh, mm = map(int, sched.start_time.split(":"))
-    updated = 0
-    for ev in future_events(session, sched):
-        new_start = (ev.start_at + timedelta(days=day_shift)).replace(hour=hh, minute=mm)
+    for ev in outside:
+        delete_event(session, ev, actor)
+    updated = kept = 0
+    for ev, new_start in moves:
+        if ev in outside:
+            continue
+        if new_start < datetime.now():
+            kept += 1
+            continue
         ev_changes = {"start_at": new_start}
         if "course_id" in changes or "tee_id" in changes:
             ev_changes.update(course_id=sched.course_id, tee_id=sched.tee_id)
@@ -93,7 +112,7 @@ def update_schedule(session: Session, sched: RecurringSchedule, actor: Golfer, c
         updated += 1
     audit(session, sched.organization_id, actor, "update", "recurring_schedule", sched.id,
           {k: str(v) for k, v in changes.items()})
-    return {"schedule_id": sched.id, "dates_updated": updated}
+    return {"schedule_id": sched.id, "dates_updated": updated, "dates_removed": len(outside), "dates_kept": kept}
 
 
 def delete_schedule(session: Session, sched: RecurringSchedule, actor: Golfer, delete_future_dates: bool) -> dict:

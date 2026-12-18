@@ -6,7 +6,9 @@
   <meta name="theme-color" content="#1f5130">
   <title>GolfLeagueIQ</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=5">
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
 </head>
 <body>
   <header class="topbar">
@@ -17,14 +19,23 @@
   </header>
 
   <nav class="tabs" id="tabs">
-    <button data-view="home" class="active">Home</button>
-    <button data-view="roster">Roster</button>
-    <button data-view="courses" id="coursesTab" hidden>Courses</button>
+    <button data-view="info" class="active">Info</button>
+    <button data-view="signup">Sign Up</button>
     <button data-view="schedule">Schedule</button>
-    <button data-view="day">League Day</button>
-    <button data-view="score">Score</button>
+    <button data-view="roster">Roster</button>
+    <button data-view="score">Live Scoring</button>
     <button data-view="board">Leaderboard</button>
+    <button data-view="scores">Scores</button>
+    <button data-view="points">Points</button>
+    <button data-view="prizes">Prizes</button>
+    <button data-view="stats">Statistics</button>
+    <button data-view="subs">Substitutes</button>
+    <button data-view="messages">Messages</button>
+    <button data-view="photos">Photos</button>
     <button data-view="rules">Rules</button>
+    <button data-view="home">My Page</button>
+    <button data-view="day">League Day</button>
+    <button data-view="courses" id="coursesTab" hidden>Courses</button>
     <button data-view="admin" id="adminTab" hidden>Administration</button>
   </nav>
 
@@ -33,14 +44,15 @@
   <section id="login" class="login" hidden>
     <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 3.5 20 7.5 9 11.5Z" fill="#e2a093"/><path d="M3 21.5h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Golf<b>League</b>IQ</h1>
     <p>Organize. Schedule. Play. Score. Compete.</p>
-    <label>Golfer ID (development sign-in)
-      <input id="loginId" type="number" min="1" value="1">
+    <label>Email or golfer ID
+      <input id="loginId" autocomplete="username" placeholder="you@example.com">
     </label>
     <button id="loginBtn" class="primary">Sign in</button>
-    <p class="muted small">Production uses Supabase Auth. Run <code>python -m golfleagueiq.seed</code> for demo data.</p>
+    <p class="muted small">Players entering scores on a phone: scan your group's QR code instead.<br>
+      Test sign-in: works only on the computer running GolfLeagueIQ, with no password. Real sign-in comes when the site goes online.</p>
   </section>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

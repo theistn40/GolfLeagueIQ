@@ -9,11 +9,11 @@ Golf league, group & competition management, built from the architecture in `Gol
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m golfleagueiq.seed --play   # demo league: 48 golfers, a scored Dogfight round
 .\.venv\Scripts\python.exe main.py                       # http://127.0.0.1:8000  (API docs: /docs)
-.\.venv\Scripts\python.exe -m pytest                     # 38 tests
+.\.venv\Scripts\python.exe -m pytest                     # 60 tests
 ```
 
 Demo sign-in IDs: `1` League Administrator, `2` GolfLeagueIQ Super Administrator, `3` a player.
-In development, the caller is identified by the `X-User-Id` header. Set `AUTH_MODE=supabase` and
+In development, the caller is identified by the `X-User-Id` header, accepted only from the computer running the server. Set `AUTH_MODE=supabase` and
 `SUPABASE_JWT_SECRET` for real auth.
 
 ## Administrators
@@ -89,6 +89,38 @@ Administrators add courses on the **Courses** tab: search, check the scorecard, 
 - **License:** ODbL 1.0. Keep the credit "© OpenStreetMap contributors (ODbL 1.0) via OpenGolfAPI" visible. If you
   publish a database built from this data, it must be shared under the same license.
 - Only course data is read. No golfer or league data is sent to OpenGolfAPI.
+
+Saved courses can be edited on the same tab. If a round has already started on the course, the old version is kept
+for that round and a new version is used for dates that have not started.
+
+## Pages for players
+
+| Page | What it shows |
+| --- | --- |
+| Info | The latest round (live while it is being played), every player's all-time low score from lowest to highest, and the Dougie Award: the highest score in the last finished round |
+| Sign Up | Next week's playing dates. Sign-up and cancelling close at 12 noon the day before play (administrators can still change the field) |
+| Live Scoring, Leaderboard | Scoring during the round, and the leaderboard for the day's play |
+| Scores | Hole-by-hole scores for any date played |
+| Points, Prizes, Statistics | Season standings, approved prize money, and player statistics from closed rounds |
+| Substitutes | A player who can't play asks for a substitute; anyone on the substitute list (or another member) takes the spot. Administrators keep the list |
+| Messages | League message board, plus notices sent to the player |
+| Photos | Shared league photos. Uploads are re-saved without location data |
+
+On the **Administration** page the GolfLeagueIQ Super Administrator sees every league: create or delete a league (typing its name to confirm), and add or remove League Administrators, including making any golfer from the golfer search a League Administrator. A League Administrator sees only the leagues they run. Deleting a league removes its roster, schedule, scores, prize money, messages and photos; golfers keep their accounts and other leagues.
+
+**League privacy.** Each league sees only its own players, results, messages and photos. A golfer in several leagues chooses one after signing in (and can switch with the box at the top); My Page shows the chosen league only, but still flags a date that clashes with another of the golfer's leagues. League Administrators add players by name and email; only the Super Administrator can add a golfer by account number. The Super Administrator's *All golfers* list on the Administration page covers every account.
+
+The sign-in page accepts an email address or golfer ID (development only, from the computer running the server).
+
+## Phone scoring for players
+
+1. Start the server with `.\.venv\Scripts\python.exe main.py --phones`. Phones must be on the same Wi-Fi.
+2. On **League Day**, generate the pairings, then press **Show QR codes** (or print them).
+3. A player scans the group's code, taps their name, and enters scores after each hole. No account is needed.
+
+A code opens one group's scorecard on one date, plus the leaderboard, and nothing else. *Make new codes* or new pairings
+end the old ones. For use on the course, host the app and set `PUBLIC_URL` to its https address; hosting also needs
+`AUTH_MODE=supabase`, because signing in by ID is refused everywhere except on the server's own computer.
 
 ## Scoring without reception
 

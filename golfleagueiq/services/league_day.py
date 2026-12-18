@@ -15,7 +15,7 @@ scheduled -> registration_open -> locked -> live -> calculated -> approved -> cl
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
@@ -91,6 +91,18 @@ def create_event(session: Session, org: Organization, actor: Golfer, data: dict)
 
 
 # ---------------- step 4: registration ----------------
+
+def signup_deadline(event: Event) -> datetime:
+    """Players sign up and cancel until 12 noon the day before play, unless the event sets its own deadline."""
+    return event.registration_deadline or datetime.combine(event.start_at.date() - timedelta(days=1), time(12))
+
+
+def check_signup_open(event: Event) -> None:
+    deadline = signup_deadline(event)
+    if datetime.now() >= deadline:
+        raise HTTPException(409, f"Sign-up for this date closed at {deadline:%I:%M %p} on {deadline:%A %b} {deadline.day}. "
+                                 "Ask for a substitute on the Substitutes page, or contact your league administrator.")
+
 
 def register(session: Session, event: Event, golfer_ids: list[int], in_game=True, in_skins=True) -> list[EventRegistration]:
     _require_status(event, "scheduled", "registration_open", "locked")

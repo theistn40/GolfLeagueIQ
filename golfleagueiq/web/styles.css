@@ -10,7 +10,7 @@
 body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 /* golf course scene: pale behind the pages, stronger on the sign-in screen */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .7;
-  background: url(/static/course.svg?v=5) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
+  background: url(/static/course.svg?v=9) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
 body:has(#login:not([hidden]))::before { opacity: 1; background-size: max(100%, 1300px) auto, auto; }
 .topbar { display: flex; gap: .75rem; align-items: center; padding: 0 1rem; height: var(--bar); background: var(--mown), var(--green); color: #fff;
   position: sticky; top: 0; z-index: 5; }
@@ -83,3 +83,38 @@ button.badge { border: 0; white-space: nowrap; }
 .notice ul { margin: .4rem 0 0; padding-left: 1.2rem; }
 input.bad { border-color: var(--red); background: #fdf3f2; }
 .holes th, .holes td { padding: .3rem .2rem; } .holes th.num, .holes td + td { text-align: center; } .holes input { width: 2.6rem; padding: .4rem .2rem; text-align: center; }
+/* phone scoring */
+.phone-head { margin-bottom: .6rem; } .phone-head button { margin-left: auto; }
+.phone .tabs button { flex: 1; }
+.pick { display: block; width: 100%; padding: 1rem; margin-top: .6rem; font-size: 1.1rem; font-weight: 600; text-align: left; }
+.codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1rem; margin: 1rem 0; }
+.code { border: 1px solid var(--line); border-radius: 8px; padding: .8rem; break-inside: avoid; }
+.code svg { display: block; width: 100%; max-width: 220px; margin: .5rem auto; }
+.code .row { margin-top: .5rem; }
+@media print {
+  body.print-codes::before, .print-codes .topbar, .print-codes .tabs, .print-codes .noprint { display: none !important; }
+  .print-codes main > *, .print-codes main .card > * { display: none; }
+  .print-codes main > .card:has(#qrOut), .print-codes #qrOut { display: block; border: 0; box-shadow: none; }
+  .print-codes .codes { grid-template-columns: 1fr 1fr; }
+}
+/* league pages */
+@media (min-width: 900px) { .tabs { flex-wrap: wrap; justify-content: center; } .tabs button { flex: 0 0 auto; padding: .6rem .7rem; font-size: .9rem; } }
+td.nm { white-space: nowrap; }
+.pill.ok { background: #e3f1e5; color: var(--green); }
+.dougie .award { font-size: 1.6rem; font-weight: 700; color: var(--green); }
+.sc td, .sc th { padding: .35rem .4rem; }
+.sc tr.par td { color: var(--muted); font-size: .85rem; }
+.birdie { color: #c0392b; font-weight: 700; } .eagle { color: #fff; background: #c0392b; font-weight: 700; border-radius: 4px; }
+.double { color: #2f5d9e; }
+details summary { cursor: pointer; color: var(--green); }
+.post p { white-space: pre-wrap; margin: .4rem 0 0; }
+.notice-row + .notice-row { border-top: 1px solid var(--line); margin-top: .6rem; padding-top: .6rem; }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; }
+.photos figure { margin: 0; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+.photos .ph { display: block; width: 100%; padding: 0; border: 0; background: #dfe9df; aspect-ratio: 4 / 3; cursor: zoom-in; }
+.photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photos figcaption { padding: .5rem .7rem; display: flex; flex-direction: column; gap: .15rem; }
+.lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .88); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.lightbox img { max-width: 96vw; max-height: 92vh; }
+button.danger { color: var(--red); border-color: #e7b9b5; }
+button.danger:hover { background: #fbeceb; }

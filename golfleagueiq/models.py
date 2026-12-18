@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
+    JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -151,6 +151,7 @@ class GolfFacility(Base):
     phone: Mapped[str | None] = mapped_column(String(40))
     website: Mapped[str | None] = mapped_column(String(200))
     courses: Mapped[list["GolfCourse"]] = relationship(back_populates="facility")
+    region: Mapped[Region | None] = relationship()
 
 
 class GolfCourse(Base):
@@ -322,6 +323,51 @@ class Pairing(Base):
     starting_label: Mapped[str] = mapped_column(String(8), default="1")
     golfer_ids: Mapped[list] = mapped_column(JSON, default=list)
     scorekeeper_id: Mapped[int | None] = mapped_column(ForeignKey("golfers.id"))
+
+
+class ScoringLink(Base):
+    """Private phone-scoring link for one playing group. Ends with the pairing it belongs to."""
+
+    __tablename__ = "scoring_links"
+    pairing_id: Mapped[int] = mapped_column(ForeignKey("pairings.id", ondelete="CASCADE"), primary_key=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SubstituteRequest(TimestampMixin, Base):
+    """A signed-up player who cannot play asks for a substitute; a member or substitute takes the spot."""
+
+    __tablename__ = "substitute_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    golfer_id: Mapped[int] = mapped_column(ForeignKey("golfers.id", ondelete="CASCADE"))
+    note: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | filled | cancelled
+    filled_by: Mapped[int | None] = mapped_column(ForeignKey("golfers.id", ondelete="SET NULL"))
+    event: Mapped[Event] = relationship()
+
+
+class LeagueMessage(TimestampMixin, Base):
+    """A post on the league's message board."""
+
+    __tablename__ = "league_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    golfer_id: Mapped[int | None] = mapped_column(ForeignKey("golfers.id", ondelete="SET NULL"))
+    body: Mapped[str] = mapped_column(Text)
+
+
+class LeaguePhoto(TimestampMixin, Base):
+    """A photo shared with the league, stored re-saved as JPEG without location data."""
+
+    __tablename__ = "league_photos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    golfer_id: Mapped[int | None] = mapped_column(ForeignKey("golfers.id", ondelete="SET NULL"))
+    caption: Mapped[str | None] = mapped_column(String(200))
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+    thumb: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 # ---------------- handicaps & quotas ----------------

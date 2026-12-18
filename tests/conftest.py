@@ -34,7 +34,7 @@ def client(db):
             s.close()
 
     app.dependency_overrides[get_session] = _session
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as c:
         yield c
 
 

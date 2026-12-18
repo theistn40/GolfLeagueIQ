@@ -26,9 +26,11 @@ def _records(stats: list[PlayerStatistic], names: dict[int, str]) -> list[RoundR
         division_win=s.division_win) for s in stats]
 
 
-def personal_stats(session: Session, golfer: Golfer, year: int | None = None) -> dict:
-    """Golfer's own consolidated statistics across all leagues (private to the golfer)."""
+def personal_stats(session: Session, golfer: Golfer, year: int | None = None, org_id: int | None = None) -> dict:
+    """Golfer's own statistics (private to the golfer): one league, or all of them when org_id is None."""
     q = select(PlayerStatistic).where(PlayerStatistic.golfer_id == golfer.id)
+    if org_id:
+        q = q.where(PlayerStatistic.organization_id == org_id)
     stats = list(session.scalars(q))
     if year:
         stats = [s for s in stats if s.played_on.year == year]

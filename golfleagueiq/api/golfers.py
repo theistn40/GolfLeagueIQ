@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -13,8 +13,8 @@ from ..db import get_session
 from ..engine.calendar import to_ics
 from ..engine.statistics import STANDING_BASES
 from ..fileio.tables import export_table
-from ..models import Golfer, Season
-from ..security import current_user, require, verify_supabase_jwt
+from ..models import Event, Golfer, Season
+from ..security import current_user, require, require_this_computer, verify_supabase_jwt
 from ..services import reporting
 from ..services.organizations import set_ghin, set_handicap_index
 from .common import file_response
@@ -32,10 +32,12 @@ class SignupIn(BaseModel):
 
 
 @router.post("/golfers", tags=["golfers"])
-def signup(body: SignupIn, session: Session = Depends(get_session),
+def signup(body: SignupIn, request: Request, session: Session = Depends(get_session),
            authorization: str | None = Header(default=None)):
     """Create a universal golfer account (called after Supabase sign-up)."""
     auth_uid = body.auth_user_id
+    if settings.auth_mode != "supabase":
+        require_this_computer(request)
     if settings.auth_mode == "supabase":  # identity comes from the verified token, never the body
         if not authorization or not settings.supabase_jwt_secret:
             raise HTTPException(401, "Sign in first")
@@ -62,22 +64,31 @@ def me(user: Golfer = Depends(current_user)):
 
 
 @router.get("/me/stats")
-def my_stats(year: int | None = None, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
-    return reporting.personal_stats(session, user, year)
+def my_stats(year: int | None = None, org_id: int | None = None, user: Golfer = Depends(current_user),
+             session: Session = Depends(get_session)):
+    return reporting.personal_stats(session, user, year, org_id)
+
+
+def _league_entries(session: Session, entries: list, org_id: int | None) -> list:
+    """Only the dates of the league being viewed. Clashes are still found across all of the golfer's own leagues."""
+    if not org_id:
+        return entries
+    ids = {f"event-{i}" for i in session.scalars(select(Event.id).where(Event.organization_id == org_id))}
+    return [e for e in entries if e.uid in ids]
 
 
 @router.get("/me/calendar")
-def my_calendar(user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+def my_calendar(org_id: int | None = None, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     entries, conflicts = reporting.golfer_calendar(session, user)
     return {"entries": [{"uid": e.uid, "title": e.title, "start": e.start, "end": e.end, "location": e.location}
-                        for e in entries],
+                        for e in _league_entries(session, entries, org_id)],
             "conflicts": [[a.uid, b.uid] for a, b in conflicts]}
 
 
 @router.get("/me/calendar.ics")
-def my_calendar_ics(user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+def my_calendar_ics(org_id: int | None = None, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     """Import into Apple Calendar, Google Calendar or Microsoft Outlook."""
-    entries, _ = reporting.golfer_calendar(session, user)
+    entries = _league_entries(session, reporting.golfer_calendar(session, user)[0], org_id)
     return Response(to_ics(entries, f"GolfLeagueIQ — {user.full_name}"), media_type="text/calendar",
                     headers={"Content-Disposition": 'attachment; filename="golfleagueiq.ics"'})
 

@@ -12,7 +12,7 @@ import hmac
 import json
 import time
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,9 @@ CAPABILITIES = {
                     "scorekeeper", "golfer", "guest", "spectator"},
     "register": {"league_admin", "tournament_admin", "golfer", "guest"},
 }
+
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def _b64decode(seg: str) -> bytes:
@@ -57,7 +60,15 @@ def verify_supabase_jwt(token: str, secret: str) -> dict:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Invalid token: {exc}") from exc
 
 
+def require_this_computer(request: Request) -> None:
+    """Without real sign-in, an ID is not a secret: never accept one from a phone, the network or another host name."""
+    if request.client is None or request.client.host not in LOOPBACK or request.url.hostname not in LOOPBACK:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Signing in by ID only works on the computer running GolfLeagueIQ. "
+                            "Players: scan your group's QR code to enter scores.")
+
+
 def current_user(
+    request: Request,
     session: Session = Depends(get_session),
     authorization: str | None = Header(default=None),
     x_user_id: int | None = Header(default=None),
@@ -70,6 +81,7 @@ def current_user(
         claims = verify_supabase_jwt(authorization.split(" ", 1)[1], settings.supabase_jwt_secret)
         user = session.scalar(select(Golfer).where(Golfer.auth_user_id == claims["sub"]))
     else:  # development only: identify the caller by golfer id
+        require_this_computer(request)
         if x_user_id is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing X-User-Id header (dev auth mode)")
         user = session.get(Golfer, x_user_id)

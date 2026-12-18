@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import get_session
 from ..engine.dogfight import DogfightConfig
 from ..fileio.tables import export_table
-from ..models import CompetitionResult, CourseTee, EventCompetition, GolfCourse, Golfer, RecurringSchedule
+from ..models import CompetitionResult, CourseTee, Event, EventCompetition, GolfCourse, Golfer, Pairing, RecurringSchedule
 from ..security import current_user, has_capability, require
 from ..services import league_day
 from ..services import schedule as sched_svc
@@ -117,6 +117,7 @@ class SchedulePatch(BaseModel):
     start_time: str | None = Field(None, pattern=r"^\d{2}:\d{2}$")
     course_id: int | None = None
     tee_id: int | None = None
+    remove_outside_season: bool = False  # confirm deleting dates the new weekday pushes out of the season
 
 
 def _get_schedule(session: Session, user: Golfer, schedule_id: int) -> RecurringSchedule:
@@ -173,6 +174,8 @@ def register(event_id: int, body: RegisterIn, user: Golfer = Depends(current_use
     ids = body.golfer_ids or [user.id]
     if ids != [user.id]:
         require(session, user, e.organization_id, "manage_events")
+    elif not has_capability(session, user, e.organization_id, "manage_events"):
+        league_day.check_signup_open(e)
     regs = league_day.register(session, e, ids, body.in_game, body.in_skins)
     session.commit()
     return [{"golfer_id": r.golfer_id, "status": r.status} for r in regs]
@@ -183,6 +186,8 @@ def withdraw(event_id: int, golfer_id: int, user: Golfer = Depends(current_user)
     e = get_event(session, user, event_id)
     if golfer_id != user.id:
         require(session, user, e.organization_id, "manage_events")
+    elif not has_capability(session, user, e.organization_id, "manage_events"):
+        league_day.check_signup_open(e)
     league_day.withdraw(session, e, golfer_id)
     session.commit()
     return {"ok": True}
@@ -289,6 +294,13 @@ def scorecard(event_id: int, golfer_id: int, user: Golfer = Depends(current_user
     return league_day.scorecard(session, e, golfer_id)
 
 
+def group_cards(session: Session, e: Event, pairing: Pairing, groups: list[int]) -> dict:
+    """One group's scorecards, with the scoring rules so a phone can total them without a connection."""
+    return {"group": pairing.group_number, "label": pairing.starting_label, "tee_time": pairing.tee_time, "all_groups": groups,
+            "scoring": DogfightConfig.from_dict(e.settings.get("dogfight")).to_dict(),
+            "cards": [league_day.scorecard(session, e, gid) for gid in pairing.golfer_ids]}
+
+
 @router.get("/events/{event_id}/my-group")
 def my_group(event_id: int, group: int | None = None, user: Golfer = Depends(current_user),
              session: Session = Depends(get_session)):
@@ -307,10 +319,7 @@ def my_group(event_id: int, group: int | None = None, user: Golfer = Depends(cur
             found = pairings[0]
     if found is None:
         raise HTTPException(404, "You are not in a playing group for this event")
-    return {"group": found.group_number, "label": found.starting_label, "tee_time": found.tee_time,
-            "all_groups": [p.group_number for p in pairings] if scorer else [found.group_number],
-            "scoring": DogfightConfig.from_dict(e.settings.get("dogfight")).to_dict(),
-            "cards": [league_day.scorecard(session, e, gid) for gid in found.golfer_ids]}
+    return group_cards(session, e, found, [p.group_number for p in pairings] if scorer else [found.group_number])
 
 
 @router.get("/events/{event_id}/leaderboard")

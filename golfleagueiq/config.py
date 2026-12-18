@@ -3,7 +3,9 @@
 DATABASE_URL  - SQLAlchemy URL. Defaults to a local SQLite file for development.
                 Production: the Supabase PostgreSQL connection string, e.g.
                 postgresql+psycopg://postgres:<password>@db.<project>.supabase.co:5432/postgres
-AUTH_MODE     - "dev" (X-User-Id header, local development only) or "supabase".
+AUTH_MODE     - "dev" (sign in by golfer ID; accepted only from the computer running the server) or "supabase".
+PUBLIC_URL    - address players' phones use, e.g. https://golf.example.com (python main.py --phones sets it).
+CORS_ORIGINS  - comma-separated other websites allowed to call the API. Default: none.
 SUPABASE_JWT_SECRET - required when AUTH_MODE=supabase.
 """
 
@@ -18,6 +20,8 @@ class Settings:
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./golfleagueiq.db")
     auth_mode: str = os.getenv("AUTH_MODE", "dev")
     supabase_jwt_secret: str | None = os.getenv("SUPABASE_JWT_SECRET")
+    public_url: str | None = os.getenv("PUBLIC_URL")
+    cors_origins: tuple[str, ...] = tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip())
     cash_games_enabled: bool = os.getenv("CASH_GAMES_ENABLED", "true").lower() == "true"
 
 
