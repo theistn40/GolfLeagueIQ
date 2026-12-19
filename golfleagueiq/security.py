@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import time
+import urllib.request
+import urllib.error
 
 from fastapi import Depends, Header, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -42,22 +43,58 @@ def _b64decode(seg: str) -> bytes:
     return base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4))
 
 
-def verify_supabase_jwt(token: str, secret: str) -> dict:
-    """Verify an HS256 Supabase access token and return its claims."""
+_checked: dict[str, tuple[float, dict]] = {}
+
+
+def supabase_user(token: str) -> dict:
+    """Ask the Supabase project who this sign-in token belongs to (works with every Supabase key type).
+    Answers are remembered for up to 5 minutes, and never past the token's own expiry."""
+    key = hashlib.sha256(token.encode()).hexdigest()
+    hit = _checked.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(500, "SUPABASE_URL and SUPABASE_ANON_KEY must be set when AUTH_MODE=supabase")
+    req = urllib.request.Request(f"{settings.supabase_url.rstrip('/')}/auth/v1/user", headers={
+        "apikey": settings.supabase_anon_key, "Authorization": f"Bearer {token}", "User-Agent": "api-client/1.0"})
     try:
-        header_b64, payload_b64, sig_b64 = token.split(".")
-        header = json.loads(_b64decode(header_b64))
-        if header.get("alg") != "HS256":
-            raise ValueError("unsupported alg")
-        expected = hmac.new(secret.encode(), f"{header_b64}.{payload_b64}".encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _b64decode(sig_b64)):
-            raise ValueError("bad signature")
-        claims = json.loads(_b64decode(payload_b64))
-        if claims.get("exp", 0) < time.time():
-            raise ValueError("expired")
-        return claims
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Invalid token: {exc}") from exc
+        with urllib.request.urlopen(req, timeout=10) as r:
+            user = json.loads(r.read())
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your sign-in has expired. Please sign in again.") from exc
+        raise HTTPException(503, "The sign-in service is not answering. Try again in a minute.") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise HTTPException(503, "Can't reach the sign-in service. Try again in a minute.") from exc
+    try:
+        expires = float(json.loads(_b64decode(token.split(".")[1])).get("exp", 0))
+    except (ValueError, IndexError):
+        expires = 0
+    if len(_checked) > 5000:
+        _checked.clear()
+    _checked[key] = (min(expires or time.time() + 300, time.time() + 300), user)
+    return user
+
+
+def golfer_for_sign_in(session: Session, info: dict) -> Golfer:
+    """The golfer a Supabase account belongs to. The first time, it is matched by email address,
+    but only once Supabase has confirmed the person owns that address."""
+    user = session.scalar(select(Golfer).where(Golfer.auth_user_id == info["id"]))
+    if user is not None:
+        return user
+    email = (info.get("email") or "").strip().lower()
+    if not email or not info.get("email_confirmed_at"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Confirm your email address first: open the link in the email you were sent.")
+    user = session.scalar(select(Golfer).where(func.lower(Golfer.email) == email))
+    if user is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"{email} is not on a GolfLeagueIQ league roster yet. "
+                                                       "Ask your league administrator to add you with this email address.")
+    if user.auth_user_id and user.auth_user_id != info["id"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This email address is already linked to another sign-in. Contact your administrator.")
+    user.auth_user_id = info["id"]
+    audit(session, None, user, "link", "sign_in", user.id, {"email": email})
+    session.commit()
+    return user
 
 
 def require_this_computer(request: Request) -> None:
@@ -75,11 +112,8 @@ def current_user(
 ) -> Golfer:
     if settings.auth_mode == "supabase":
         if not authorization or not authorization.lower().startswith("bearer "):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing bearer token")
-        if not settings.supabase_jwt_secret:
-            raise HTTPException(500, "SUPABASE_JWT_SECRET is not configured")
-        claims = verify_supabase_jwt(authorization.split(" ", 1)[1], settings.supabase_jwt_secret)
-        user = session.scalar(select(Golfer).where(Golfer.auth_user_id == claims["sub"]))
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in")
+        user = golfer_for_sign_in(session, supabase_user(authorization.split(" ", 1)[1].strip()))
     else:  # development only: identify the caller by golfer id
         require_this_computer(request)
         if x_user_id is None:

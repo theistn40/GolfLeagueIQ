@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon-192.png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/styles.css?v=9">
+  <link rel="stylesheet" href="/static/styles.css?v=10">
 </head>
 <body>
   <header class="topbar">
@@ -44,15 +44,27 @@
   <section id="login" class="login" hidden>
     <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 3.5 20 7.5 9 11.5Z" fill="#e2a093"/><path d="M3 21.5h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Golf<b>League</b>IQ</h1>
     <p>Organize. Schedule. Play. Score. Compete.</p>
-    <label>Email or golfer ID
-      <input id="loginId" autocomplete="username" placeholder="you@example.com">
-    </label>
-    <button id="loginBtn" class="primary">Sign in</button>
-    <p class="muted small">Players entering scores on a phone: scan your group's QR code instead.<br>
-      Test sign-in: works only on the computer running GolfLeagueIQ, with no password. Real sign-in comes when the site goes online.</p>
+    <div id="devLogin" hidden>
+      <label>Email or golfer ID
+        <input id="loginId" autocomplete="username" placeholder="you@example.com">
+      </label>
+      <button id="loginBtn" class="primary">Sign in</button>
+      <p class="muted small">Players entering scores on a phone: scan your group's QR code instead.<br>
+        Test sign-in: works only on the computer running GolfLeagueIQ, with no password.</p>
+    </div>
+    <form id="supaLogin" hidden>
+      <h2 id="authTitle">Sign in</h2>
+      <label>Email<input id="authEmail" type="email" autocomplete="email"></label>
+      <label id="authPassWrap">Password<input id="authPass" type="password" autocomplete="current-password" minlength="8"></label>
+      <button class="primary" id="authGo">Sign in</button>
+      <p class="small" id="authLinks"><a href="#" data-auth="signup">First time? Create your password</a> ·
+        <a href="#" data-auth="forgot">Forgot password?</a></p>
+      <p class="small" id="authBack" hidden><a href="#" data-auth="signin">Back to sign in</a></p>
+      <p class="muted small">Use the email address your league has for you. Players entering scores on a phone: scan your group's QR code instead.</p>
+    </form>
   </section>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

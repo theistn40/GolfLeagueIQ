@@ -14,7 +14,7 @@ from ..engine.calendar import to_ics
 from ..engine.statistics import STANDING_BASES
 from ..fileio.tables import export_table
 from ..models import Event, Golfer, Season
-from ..security import current_user, require, require_this_computer, verify_supabase_jwt
+from ..security import current_user, require, require_this_computer, supabase_user
 from ..services import reporting
 from ..services.organizations import set_ghin, set_handicap_index
 from .common import file_response
@@ -39,9 +39,9 @@ def signup(body: SignupIn, request: Request, session: Session = Depends(get_sess
     if settings.auth_mode != "supabase":
         require_this_computer(request)
     if settings.auth_mode == "supabase":  # identity comes from the verified token, never the body
-        if not authorization or not settings.supabase_jwt_secret:
+        if not authorization:
             raise HTTPException(401, "Sign in first")
-        auth_uid = verify_supabase_jwt(authorization.split(" ", 1)[-1], settings.supabase_jwt_secret)["sub"]
+        auth_uid = supabase_user(authorization.split(" ", 1)[-1].strip())["id"]
     if session.scalar(select(Golfer).where(Golfer.email == body.email.lower())):
         raise HTTPException(409, "An account with this email already exists")
     g = Golfer(first_name=body.first_name, last_name=body.last_name, email=body.email.lower(),
@@ -52,6 +52,14 @@ def signup(body: SignupIn, request: Request, session: Session = Depends(get_sess
     set_handicap_index(session, g, body.handicap_index, "manual")
     session.commit()
     return {"id": g.id, "name": g.full_name}
+
+
+@router.get("/auth/config", tags=["golfers"])
+def auth_config():
+    """How the sign-in page should work. The Supabase address and publishable key are public by design."""
+    if settings.auth_mode != "supabase":
+        return {"mode": settings.auth_mode}
+    return {"mode": "supabase", "supabase_url": settings.supabase_url, "anon_key": settings.supabase_anon_key}
 
 
 @router.get("/me")

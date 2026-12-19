@@ -24,14 +24,48 @@ function toast(msg, err = false) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500);
 }
 
-async function api(path, opts = {}) {
-  const headers = { ...(PLAY ? { "X-Score-Link": PLAY, "X-Scorer": S.scorer || 0 } : { "X-User-Id": S.user }), ...(opts.headers || {}) };
+/* ---- sign-in: development (golfer ID, this computer only) or Supabase (email and password) ---- */
+const AUTH = JSON.parse(localStorage.getItem("gliq_auth") || '{"mode":"dev"}');
+async function loadAuthConfig() {
+  try { Object.assign(AUTH, await (await fetch("/api/auth/config")).json()); localStorage.setItem("gliq_auth", JSON.stringify(AUTH)); }
+  catch (_) { /* offline: keep the saved settings */ }
+}
+const session = () => JSON.parse(localStorage.getItem("gliq_session") || "null");
+const saveSession = (j) => localStorage.setItem("gliq_session", JSON.stringify({
+  access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (Number(j.expires_in) || 3600) * 1000 }));
+async function gotrue(path, body, token, method) {
+  const r = await fetch(`${AUTH.supabase_url}/auth/v1/${path}`, { method: method || (body === undefined ? "GET" : "POST"),
+    headers: { apikey: AUTH.anon_key, "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error_description || j.msg || j.message || `Sign-in service error ${r.status}`), { status: r.status });
+  return j;
+}
+let refreshing = null;
+async function accessToken(force = false) {
+  const s = session();
+  if (!s) return null;
+  if (!force && s.expires_at - Date.now() > 60000) return s.access_token;
+  refreshing = refreshing || gotrue("token?grant_type=refresh_token", { refresh_token: s.refresh_token })
+    .then((j) => { saveSession(j); return j.access_token; }).finally(() => (refreshing = null));
+  return refreshing;
+}
+async function authHeaders(force) {
+  if (PLAY) return { "X-Score-Link": PLAY, "X-Scorer": S.scorer || 0 };
+  if (AUTH.mode !== "supabase") return { "X-User-Id": S.user };
+  try { return { Authorization: `Bearer ${await accessToken(force)}` }; }
+  catch (e) { if (e.status) { logout(); throw new Error("Please sign in again"); } throw connectionLost(); }
+}
+
+async function api(path, opts = {}, retried = false) {
+  const headers = { ...(await authHeaders(retried)), ...(opts.headers || {}) };
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
   if (opts.timeout) opts.signal = AbortSignal.timeout(opts.timeout);
   let res;
   try { res = await fetch(path, { ...opts, headers }); } catch (_) { throw connectionLost(); }
   if ([502, 503, 504].includes(res.status) && !(res.headers.get("content-type") || "").includes("json")) throw connectionLost();  // proxy: server is down
   S.retryAt = 0;
+  if (res.status === 401 && AUTH.mode === "supabase" && !PLAY && !retried && session()) return api(path, opts, true);
   if (res.status === 401) { logout(); throw new Error("Please sign in"); }
   if (!res.ok) {
     let msg = res.statusText, detail;
@@ -86,10 +120,65 @@ document.addEventListener("click", (e) => {
 function logout() {
   const waiting = myQueue().length;
   Object.keys(localStorage).filter((k) => k.startsWith("gliq_cache_") || k.startsWith("gliq_group_")).forEach((k) => localStorage.removeItem(k));
+  const s = session();
+  if (s && AUTH.mode === "supabase") gotrue("logout", {}, s.access_token).catch(() => {});
+  localStorage.removeItem("gliq_session");
   localStorage.removeItem("gliq_user"); S.user = null; S.group = null; S.view = "info"; clearInterval(S.timer); showLogin();
   if (waiting) toast(`${waiting} scores are still on this device. They will be sent when you sign in here again.`);
 }
-function showLogin() { $("#login").hidden = false; $("main").hidden = true; $("#tabs").hidden = true; $(".topbar").hidden = true; }
+function showLogin() {
+  $("#login").hidden = false; $("main").hidden = true; $("#tabs").hidden = true; $(".topbar").hidden = true;
+  $("#devLogin").hidden = AUTH.mode === "supabase"; $("#supaLogin").hidden = AUTH.mode !== "supabase";
+}
+let authStep = "signin";
+function setAuthStep(step) {
+  authStep = step;
+  const t = { signin: ["Sign in", "Sign in"], signup: ["Create your password", "Create account"], forgot: ["Reset your password", "Email me a reset link"],
+    newpass: ["Choose a new password", "Save new password"] }[step];
+  $("#authTitle").textContent = t[0]; $("#authGo").textContent = t[1];
+  $("#authPassWrap").hidden = step === "forgot"; $("#authEmail").parentElement.hidden = step === "newpass";
+  $("#authPass").autocomplete = step === "signin" ? "current-password" : "new-password";
+  $("#authLinks").hidden = step !== "signin"; $("#authBack").hidden = step === "signin" || step === "newpass";
+}
+document.querySelectorAll("[data-auth]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); setAuthStep(a.dataset.auth); }));
+$("#supaLogin").onsubmit = async (e) => {
+  e.preventDefault();
+  const email = $("#authEmail").value.trim(), password = $("#authPass").value, back = encodeURIComponent(location.origin + "/");
+  if (authStep !== "newpass" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Enter your email address", true);
+  if (authStep !== "forgot" && password.length < 8) return toast("Use a password of at least 8 characters", true);
+  await busy($("#authGo"), async () => {
+    try {
+      if (authStep === "signin") {
+        saveSession(await gotrue("token?grant_type=password", { email, password }));
+      } else if (authStep === "signup") {
+        const j = await gotrue(`signup?redirect_to=${back}`, { email, password });
+        if (!j.access_token) { setAuthStep("signin"); return toast("Check your email and click the link to confirm your address, then sign in here."); }
+        saveSession(j);
+      } else if (authStep === "forgot") {
+        await gotrue(`recover?redirect_to=${back}`, { email });
+        setAuthStep("signin"); return toast("If that email has an account, a reset link is on its way.");
+      } else {
+        await gotrue("user", { password }, await accessToken(), "PUT");
+        toast("New password saved");
+      }
+      $("#authPass").value = ""; S.view = "info"; S.choose = true; boot();
+    } catch (err) {
+      toast(/Failed to fetch/.test(err.message) ? "Can't reach the sign-in service. Check your connection." :
+        /Invalid login credentials/i.test(err.message) ? "Wrong email or password. First time here? Create your password." : err.message, true);
+    }
+  });
+};
+/* an email link opened in a tab that already shows GolfLeagueIQ */
+window.addEventListener("hashchange", () => { if (/access_token=|error_description=/.test(location.hash) && !PLAY) boot(); });
+/* links in Supabase emails come back as #access_token=...&type=signup|recovery|magiclink */
+function takeEmailLink() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("error_description")) { toast(p.get("error_description").replace(/\+/g, " "), true); history.replaceState(null, "", location.pathname); return; }
+  if (!p.get("access_token")) return;
+  saveSession({ access_token: p.get("access_token"), refresh_token: p.get("refresh_token"), expires_in: p.get("expires_in") });
+  history.replaceState(null, "", location.pathname);
+  if (p.get("type") === "recovery") S.recovery = true; else toast("Email confirmed. Welcome!");
+}
 $("#loginBtn").onclick = async () => {
   const who = $("#loginId").value.trim();
   if (!who) return toast("Enter your email or golfer ID", true);
@@ -107,11 +196,23 @@ $("#orgSelect").onchange = (e) => { S.org = Number(e.target.value); localStorage
 
 async function boot() {
   if (PLAY) return bootPhone();
+  await loadAuthConfig();
+  if (AUTH.mode === "supabase") {
+    takeEmailLink();
+    if (!session()) return showLogin();
+    if (S.recovery) { S.recovery = false; showLogin(); return setAuthStep("newpass"); }
+    S.user = S.user || "me";
+  }
   if (!S.user) return showLogin();
   try {
     S.me = await cachedApi("/api/me");
+    if (AUTH.mode === "supabase" && S.user !== String(S.me.id)) { S.user = String(S.me.id); localStorage.setItem("gliq_user", S.user); }
     S.orgs = await cachedApi("/api/organizations");
-  } catch (e) { if (S.user) { showLogin(); toast(e.message, true); } return; }
+  } catch (e) {
+    if (e.offline) return toast(e.message, true);
+    if (AUTH.mode === "supabase") localStorage.removeItem("gliq_session");
+    showLogin(); toast(e.message, true); return;
+  }
   $("#login").hidden = true; $("main").hidden = false; $("#tabs").hidden = false; $(".topbar").hidden = false;
   const orgs = S.orgs;
   if (!orgs.find((o) => o.id === S.org)) S.org = orgs[0]?.id || null;

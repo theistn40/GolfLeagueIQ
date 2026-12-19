@@ -1,0 +1,24 @@
+# Render web service for GolfLeagueIQ. In Render: New > Blueprint, pick this GitHub repository.
+# Render asks for the values marked "sync: false" (copy them from your private .env file); they are never stored in GitHub.
+services:
+  - type: web
+    name: golfleagueiq
+    runtime: python
+    plan: starter            # always on; the free plan sleeps and takes about a minute to wake on the course
+    region: ohio             # same area as the Supabase database (us-east-2), so pages load quickly
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn golfleagueiq.app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips=*
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.3"
+      - key: USE_SUPABASE
+        value: "yes"
+      - key: AUTH_MODE
+        value: supabase
+      - key: SUPABASE_DB_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false

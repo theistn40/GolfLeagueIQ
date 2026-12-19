@@ -1,7 +1,7 @@
 /* Service worker: cache the app shell so the scorecard opens without reception.
    API calls always go to the network; unsynced scores live in localStorage (see app.js). */
-const CACHE = "gliq-shell-v9";
-const SHELL = ["/", "/static/app.js?v=9", "/static/styles.css?v=9", "/static/course.svg?v=9", "/manifest.webmanifest"];
+const CACHE = "gliq-shell-v10";
+const SHELL = ["/", "/static/app.js?v=10", "/static/styles.css?v=10", "/static/course.svg?v=10", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(

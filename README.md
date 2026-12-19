@@ -9,12 +9,12 @@ Golf league, group & competition management, built from the architecture in `Gol
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m golfleagueiq.seed --play   # demo league: 48 golfers, a scored Dogfight round
 .\.venv\Scripts\python.exe main.py                       # http://127.0.0.1:8000  (API docs: /docs)
-.\.venv\Scripts\python.exe -m pytest                     # 60 tests
+.\.venv\Scripts\python.exe -m pytest                     # 69 tests
 ```
 
 Demo sign-in IDs: `1` League Administrator, `2` GolfLeagueIQ Super Administrator, `3` a player.
-In development, the caller is identified by the `X-User-Id` header, accepted only from the computer running the server. Set `AUTH_MODE=supabase` and
-`SUPABASE_JWT_SECRET` for real auth.
+In development, the caller is identified by the `X-User-Id` header, accepted only from the computer running the server. Set `AUTH_MODE=supabase` for real
+sign-in (email and password, through your Supabase project).
 
 ## Administrators
 
@@ -110,7 +110,41 @@ On the **Administration** page the GolfLeagueIQ Super Administrator sees every l
 
 **League privacy.** Each league sees only its own players, results, messages and photos. A golfer in several leagues chooses one after signing in (and can switch with the box at the top); My Page shows the chosen league only, but still flags a date that clashes with another of the golfer's leagues. League Administrators add players by name and email; only the Super Administrator can add a golfer by account number. The Super Administrator's *All golfers* list on the Administration page covers every account.
 
-The sign-in page accepts an email address or golfer ID (development only, from the computer running the server).
+With `AUTH_MODE=supabase` players sign in with their email address and a password (see *Sign-in* below). With
+`AUTH_MODE=dev` the sign-in page accepts an email address or golfer ID, from the computer running the server only.
+
+## Supabase
+
+1. Fill in the private `.env` file in the project folder (it is never sent to GitHub). Each line says where the value is in Supabase.
+2. Run `.\.venv\Scripts\python.exe -m golfleagueiq.supabase_setup`. It creates the tables in your Supabase project,
+   applies `supabase/rls_policies.sql` and checks that every table is locked. Safe to run again.
+3. Copy your data across: `.\.venv\Scripts\python.exe -m golfleagueiq.copy_to_supabase`. Everything is copied in one
+   step with the same ID numbers, and the row counts are checked. It refuses if Supabase already has data; add `--replace`
+   to overwrite Supabase's copy with the one on this computer (the local file is only read).
+4. `USE_SUPABASE=yes` in `.env` switches GolfLeagueIQ to Supabase; `AUTH_MODE=supabase` turns on the real sign-in.
+
+The security rules lock every table against Supabase's Data API (which anyone with the publishable key can call); only
+GolfLeagueIQ's server, connecting as the database owner, reads and writes data. The server re-applies the rules each time
+it starts on Supabase, so new tables are locked too. The database driver is pg8000 (pure Python), because this PC's
+security settings block compiled drivers.
+
+### Sign-in
+
+Players use the email address their league has for them. *First time? Create your password* sends a confirmation
+email; after they click it, GolfLeagueIQ matches the account to their roster entry by that confirmed address. An address
+that is on no roster gets no access. *Forgot password?* emails a reset link. The server checks each sign-in with Supabase
+(it needs no secret key), so only the project address and publishable key are needed.
+
+In Supabase, under **Authentication → URL Configuration**, set **Site URL** to the address players use (for example the
+Render address) and add `http://127.0.0.1:8000/**` to **Redirect URLs** for use on this computer. Supabase's built-in
+email service sends only a few emails an hour: before inviting a whole league, connect your own email service under
+**Authentication → Emails → SMTP Settings**.
+
+## Hosting (Render)
+
+`render.yaml` describes the web service. In Render choose **New → Blueprint**, pick the GitHub repository, and paste
+`SUPABASE_DB_URL`, `SUPABASE_URL` and `SUPABASE_ANON_KEY` from `.env` when asked. QR codes then use the Render address
+automatically. A hosted copy refuses to start unless `AUTH_MODE=supabase`.
 
 ## Phone scoring for players
 
@@ -119,8 +153,8 @@ The sign-in page accepts an email address or golfer ID (development only, from t
 3. A player scans the group's code, taps their name, and enters scores after each hole. No account is needed.
 
 A code opens one group's scorecard on one date, plus the leaderboard, and nothing else. *Make new codes* or new pairings
-end the old ones. For use on the course, host the app and set `PUBLIC_URL` to its https address; hosting also needs
-`AUTH_MODE=supabase`, because signing in by ID is refused everywhere except on the server's own computer.
+end the old ones. For use on the course over mobile data, host the app (see *Hosting*); set `PUBLIC_URL` only if you give it your own
+web address.
 
 ## Scoring without reception
 

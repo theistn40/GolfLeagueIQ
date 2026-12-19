@@ -1,3 +1,7 @@
+import os
+
+os.environ["GOLFLEAGUEIQ_NO_ENV_FILE"] = "1"  # tests never touch the real database or Supabase
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
