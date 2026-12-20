@@ -9,7 +9,7 @@ Golf league, group & competition management, built from the architecture in `Gol
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m golfleagueiq.seed --play   # demo league: 48 golfers, a scored Dogfight round
 .\.venv\Scripts\python.exe main.py                       # http://127.0.0.1:8000  (API docs: /docs)
-.\.venv\Scripts\python.exe -m pytest                     # 69 tests
+.\.venv\Scripts\python.exe -m pytest                     # 76 tests
 ```
 
 Demo sign-in IDs: `1` League Administrator, `2` GolfLeagueIQ Super Administrator, `3` a player.
@@ -134,6 +134,13 @@ Players use the email address their league has for them. *First time? Create you
 email; after they click it, GolfLeagueIQ matches the account to their roster entry by that confirmed address. An address
 that is on no roster gets no access. *Forgot password?* emails a reset link. The server checks each sign-in with Supabase
 (it needs no secret key), so only the project address and publishable key are needed.
+
+**Invitations.** Appointing a League Administrator (also when creating a league) and adding a player with an email
+send them an invitation email automatically. Its link signs them in and asks them to choose a password. Roster uploads
+do not send emails; use *Email invitations to everyone not signed in yet* on the Roster page, or a person's *Invite*
+button, to send (or resend) them. The emails are sent by Supabase through its email settings, using the publishable
+key only, and count toward the hourly email limit set under **Authentication → Rate Limits**. To change the wording,
+edit the **Confirm signup** and **Magic Link** templates under **Authentication → Emails**.
 
 In Supabase, under **Authentication → URL Configuration**, set **Site URL** to the address players use (for example the
 Render address) and add `http://127.0.0.1:8000/**` to **Redirect URLs** for use on this computer. Supabase's built-in

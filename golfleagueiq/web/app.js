@@ -123,6 +123,7 @@ function logout() {
   const s = session();
   if (s && AUTH.mode === "supabase") gotrue("logout", {}, s.access_token).catch(() => {});
   localStorage.removeItem("gliq_session");
+  setAuthStep("signin");  // never leave the next person on a choose-a-password step
   localStorage.removeItem("gliq_user"); S.user = null; S.group = null; S.view = "info"; clearInterval(S.timer); showLogin();
   if (waiting) toast(`${waiting} scores are still on this device. They will be sent when you sign in here again.`);
 }
@@ -134,17 +135,19 @@ let authStep = "signin";
 function setAuthStep(step) {
   authStep = step;
   const t = { signin: ["Sign in", "Sign in"], signup: ["Create your password", "Create account"], forgot: ["Reset your password", "Email me a reset link"],
-    newpass: ["Choose a new password", "Save new password"] }[step];
+    newpass: ["Choose a new password", "Save new password"], welcome: ["Welcome to GolfLeagueIQ! Choose your password", "Save password"] }[step];
+  const choosing = step === "newpass" || step === "welcome";
   $("#authTitle").textContent = t[0]; $("#authGo").textContent = t[1];
-  $("#authPassWrap").hidden = step === "forgot"; $("#authEmail").parentElement.hidden = step === "newpass";
+  $("#authPassWrap").hidden = step === "forgot"; $("#authEmail").parentElement.hidden = choosing;
   $("#authPass").autocomplete = step === "signin" ? "current-password" : "new-password";
-  $("#authLinks").hidden = step !== "signin"; $("#authBack").hidden = step === "signin" || step === "newpass";
+  $("#authLinks").hidden = step !== "signin"; $("#authBack").hidden = step === "signin" || choosing;
 }
 document.querySelectorAll("[data-auth]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); setAuthStep(a.dataset.auth); }));
 $("#supaLogin").onsubmit = async (e) => {
   e.preventDefault();
   const email = $("#authEmail").value.trim(), password = $("#authPass").value, back = encodeURIComponent(location.origin + "/");
-  if (authStep !== "newpass" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Enter your email address", true);
+  const choosing = authStep === "newpass" || authStep === "welcome";
+  if (!choosing && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Enter your email address", true);
   if (authStep !== "forgot" && password.length < 8) return toast("Use a password of at least 8 characters", true);
   await busy($("#authGo"), async () => {
     try {
@@ -159,7 +162,7 @@ $("#supaLogin").onsubmit = async (e) => {
         setAuthStep("signin"); return toast("If that email has an account, a reset link is on its way.");
       } else {
         await gotrue("user", { password }, await accessToken(), "PUT");
-        toast("New password saved");
+        toast(authStep === "welcome" ? "Password saved. Next time, sign in with your email and this password." : "New password saved");
       }
       $("#authPass").value = ""; S.view = "info"; S.choose = true; boot();
     } catch (err) {
@@ -172,12 +175,18 @@ $("#supaLogin").onsubmit = async (e) => {
 window.addEventListener("hashchange", () => { if (/access_token=|error_description=/.test(location.hash) && !PLAY) boot(); });
 /* links in Supabase emails come back as #access_token=...&type=signup|recovery|magiclink */
 function takeEmailLink() {
-  const p = new URLSearchParams(location.hash.slice(1));
-  if (p.get("error_description")) { toast(p.get("error_description").replace(/\+/g, " "), true); history.replaceState(null, "", location.pathname); return; }
+  const p = new URLSearchParams(location.hash.slice(1)), invited = new URLSearchParams(location.search).has("invited");
+  if (p.get("error_description")) {
+    const msg = p.get("error_description").replace(/\+/g, " ");
+    toast(/expired|invalid/i.test(msg) ? "That email link has expired or was already used. Ask your administrator to press Invite again, or use Forgot password." : msg, true);
+    history.replaceState(null, "", location.pathname); return;
+  }
   if (!p.get("access_token")) return;
   saveSession({ access_token: p.get("access_token"), refresh_token: p.get("refresh_token"), expires_in: p.get("expires_in") });
   history.replaceState(null, "", location.pathname);
-  if (p.get("type") === "recovery") S.recovery = true; else toast("Email confirmed. Welcome!");
+  if (p.get("type") === "recovery") S.recovery = "newpass";
+  else if (invited) S.recovery = "welcome";
+  else toast("Email confirmed. Welcome!");
 }
 $("#loginBtn").onclick = async () => {
   const who = $("#loginId").value.trim();
@@ -200,7 +209,7 @@ async function boot() {
   if (AUTH.mode === "supabase") {
     takeEmailLink();
     if (!session()) return showLogin();
-    if (S.recovery) { S.recovery = false; showLogin(); return setAuthStep("newpass"); }
+    if (S.recovery) { const step = S.recovery; S.recovery = false; showLogin(); return setAuthStep(step); }
     S.user = S.user || "me";
   }
   if (!S.user) return showLogin();
@@ -256,6 +265,17 @@ function orgRoles() { return ((S.orgs || []).find((x) => x.id === S.org) || {}).
 function isAdmin() {
   return !!S.me?.is_superadmin || orgRoles().some((r) => ["league_admin", "tournament_admin"].includes(r));
 }
+/* what happened to an invitation email, in one line */
+function inviteNote(inv) {
+  if (!inv) return "";
+  return inv.sent ? `Invitation emailed to ${inv.email}.` : `No invitation sent: ${inv.reason}`;
+}
+async function invite(golferId, orgId) {
+  const r = await api(`/api/organizations/${orgId}/members/${golferId}/invite`, { method: "POST" });
+  toast(inviteNote(r), !r.sent);
+  return r;
+}
+
 /* players, handicaps, uploads, emails: League Administrators and the Super Administrator */
 /* the Administration page: the Super Administrator, and League Administrators for their own leagues */
 function runsALeague() { return (S.me?.memberships || []).some((m) => m.roles.includes("league_admin")); }
@@ -342,7 +362,10 @@ async function rosterView(v) {
       <input id="mFirst" placeholder="First name"><input id="mLast" placeholder="Last name"><input id="mEmail" type="email" placeholder="Email">
       <input id="mPhone" placeholder="Phone" size="10"><input id="mGhin" placeholder="GHIN #" size="9"><input id="mHi" placeholder="Index" size="5">
       <button class="primary" id="mAdd">Add player</button></div>
-      <p class="muted small">If the email already has a GolfLeagueIQ account, that golfer joins this league with their existing profile.</p></div>
+      <p class="muted small">If the email already has a GolfLeagueIQ account, that golfer joins this league with their existing profile.
+        A player added with an email gets an invitation email with a link to sign in.</p>
+      ${members.some((m) => m.email && !m.signed_up) ? `<div class="row"><button id="inviteAll">Email invitations to everyone not signed in yet (${members.filter((m) => m.email && !m.signed_up).length})</button>
+        <span class="muted small">Use this after uploading a roster. Up to 100 emails an hour.</span></div>` : ""}</div>
     <div class="card" id="emailCard"><h3 style="margin-top:0">Email players</h3>
       <div class="row"><input id="emSubject" placeholder="Subject" style="flex:1"></div>
       <textarea id="emBody" rows="4" style="width:100%;margin:.5rem 0" placeholder="Message"></textarea>
@@ -364,7 +387,7 @@ async function rosterView(v) {
         <td class="num">${admin ? `<input data-f="points_quota" data-g="${m.golfer_id}" value="${m.points_quota ?? ""}" size="3">` : m.points_quota ?? ""}</td>
         <td>${admin ? `<input data-f="division" data-g="${m.golfer_id}" value="${esc(m.division || "")}" size="9">` : esc(m.division || "")}</td>
         <td class="hide-sm small">${esc(m.roles.join(", "))}</td><td>${esc(m.status)}</td>
-        ${admin ? `<td><button class="small" data-del="${m.golfer_id}" data-name="${esc(m.first_name + " " + m.last_name)}" title="Remove from league">Remove</button></td>` : ""}</tr>`).join("")}
+        ${admin ? `<td class="row" style="flex-wrap:nowrap">${m.email && !m.signed_up ? `<button class="small" data-invite="${m.golfer_id}" title="Email a sign-in link">Invite</button>` : ""}<button class="small" data-del="${m.golfer_id}" data-name="${esc(m.first_name + " " + m.last_name)}" title="Remove from league">Remove</button></td>` : ""}</tr>`).join("")}
     </table></div>`;
   if (!admin) return;
   const doImport = async (dry) => {
@@ -389,10 +412,10 @@ async function rosterView(v) {
   $("#impApply").onclick = () => doImport(false);
   $("#mAdd").onclick = async () => {
     try {
-      await api(`/api/organizations/${S.org}/members`, { method: "POST", json: {
+      const r = await api(`/api/organizations/${S.org}/members`, { method: "POST", json: {
         first_name: $("#mFirst").value, last_name: $("#mLast").value, email: $("#mEmail").value || null, phone: $("#mPhone").value || null,
         ghin_number: $("#mGhin").value || null, handicap_index: $("#mHi").value ? parseHi($("#mHi").value) : null } });
-      toast("Player added"); go("roster");
+      toast(`Player added. ${inviteNote(r.invitation)}`, r.invitation && !r.invitation.sent); go("roster");
     } catch (e) { toast(e.message, true); }
   };
   // inline edits: contact details, GHIN, handicaps, quota, division
@@ -404,6 +427,18 @@ async function rosterView(v) {
     try { await api(`/api/organizations/${S.org}/members/${inp.dataset.g}`, { method: "PATCH", json: { [f]: val } }); toast("Saved"); }
     catch (e) { toast(e.message, true); }
   }));
+  v.querySelectorAll("[data-invite]").forEach((b) => (b.onclick = () => busy(b, async () => { if ((await invite(b.dataset.invite, S.org)).sent) b.textContent = "Sent"; })));
+  if ($("#inviteAll")) $("#inviteAll").onclick = () => busy($("#inviteAll"), async () => {
+    const todo = members.filter((m) => m.email && !m.signed_up);
+    if (!confirm(`Email a sign-in link to ${plural(todo.length, "player")}?`)) return;
+    let sent = 0;
+    for (const m of todo) {
+      const r = await api(`/api/organizations/${S.org}/members/${m.golfer_id}/invite`, { method: "POST" });
+      if (r.sent) sent++;
+      else if (/Too many emails|Can't reach/.test(r.reason || "")) { toast(`${sent} sent, then stopped: ${r.reason}`, true); return; }
+    }
+    toast(`Invitations emailed to ${plural(sent, "player")}.`);
+  });
   v.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
     if (!confirm(`Remove ${b.dataset.name} from this league? Their past results are kept.`)) return;
     try { const r = await api(`/api/organizations/${S.org}/members/${b.dataset.del}`, { method: "DELETE" });
@@ -1275,15 +1310,16 @@ async function adminView(v) {
       <p class="muted small" style="margin:.6rem 0 .3rem">League Administrator</p>
       <div class="row"><input id="alEmail" type="email" placeholder="Administrator email"><input id="alFirst" placeholder="First name">
         <input id="alLast" placeholder="Last name"><button class="primary" id="alCreate">Create league</button></div>
-      <p class="muted small">If the email already has an account, that golfer is appointed. Otherwise a new account is created.</p></div>
+      <p class="muted small">If the email already has an account, that golfer is appointed. Otherwise a new account is created.
+        Either way they get an invitation email with a link to sign in and set up the league.</p></div>
     <h3>Leagues & League Administrators</h3>
     ${orgs.map((o) => `<div class="card">
       <div class="row"><b>${esc(o.name)}</b><span class="pill">${esc(o.kind)}</span><span class="muted small">${esc(o.plan)} · ${o.members}/${o.max_golfers} golfers</span>
         <button class="small" data-open="${o.id}">Open league</button>
         <button class="small danger" data-delorg="${o.id}" data-name="${esc(o.name)}" data-size="${plural(o.members, "golfer")}, ${plural(o.playing_dates, "playing date")} and ${plural(o.rounds, "round")}" style="margin-left:auto">Delete league</button></div>
       <table style="margin-top:.5rem"><tr><th>League Administrator</th><th>Email</th><th></th></tr>
-        ${o.administrators.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.email || "")}</td>
-          <td><button class="small" data-revoke="${o.id}:${a.golfer_id}" data-name="${esc(a.name)}">Remove administrator</button></td></tr>`).join("")
+        ${o.administrators.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.email || "")}${a.signed_up ? "" : ' <span class="muted small">(not signed in yet)</span>'}</td>
+          <td class="row">${a.email && !a.signed_up ? `<button class="small" data-ainvite="${o.id}:${a.golfer_id}">Invite again</button>` : ""}<button class="small" data-revoke="${o.id}:${a.golfer_id}" data-name="${esc(a.name)}">Remove administrator</button></td></tr>`).join("")
           || '<tr><td colspan="3" class="neg">No League Administrator assigned</td></tr>'}</table>
       <div class="row" style="margin-top:.5rem"><input data-ae="${o.id}" type="email" placeholder="Email">
         <input data-af="${o.id}" placeholder="First name"><input data-al="${o.id}" placeholder="Last name">
@@ -1293,17 +1329,21 @@ async function adminView(v) {
   $("#alCreate").onclick = async () => {
     const email = $("#alEmail").value.trim();
     try {
-      await api("/api/admin/organizations", { method: "POST", json: {
+      const r = await api("/api/admin/organizations", { method: "POST", json: {
         name: $("#alName").value, kind: $("#alKind").value, plan: $("#alPlan").value,
         administrator: email ? { email, first_name: $("#alFirst").value || null, last_name: $("#alLast").value || null } : null } });
-      toast("League created"); boot();
+      toast(`League created. ${inviteNote(r.invitation)}`, r.invitation && !r.invitation.sent); boot();
     } catch (e) { toast(e.message, true); }
   };
   v.querySelectorAll("[data-add]").forEach((b) => (b.onclick = async () => {
     const id = b.dataset.add, val = (k) => v.querySelector(`[data-${k}="${id}"]`).value.trim() || null;
-    try { await api(`/api/admin/organizations/${id}/administrators`, { method: "POST", json: { email: val("ae"), first_name: val("af"), last_name: val("al") } });
-      toast("League Administrator added"); go("admin"); } catch (e) { toast(e.message, true); }
+    try { const r = await api(`/api/admin/organizations/${id}/administrators`, { method: "POST", json: { email: val("ae"), first_name: val("af"), last_name: val("al") } });
+      toast(`League Administrator added. ${inviteNote(r.invitation)}`, !r.invitation.sent); go("admin"); } catch (e) { toast(e.message, true); }
   }));
+  v.querySelectorAll("[data-ainvite]").forEach((b) => (b.onclick = () => busy(b, async () => {
+    const [oid, gid] = b.dataset.ainvite.split(":");
+    if ((await invite(gid, oid)).sent) b.textContent = "Sent";
+  })));
   v.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = async () => {
     if (!confirm(`Remove ${b.dataset.name} as League Administrator? They stay on the roster as a player.`)) return;
     const [oid, gid] = b.dataset.revoke.split(":");
@@ -1331,8 +1371,8 @@ async function adminView(v) {
     $("#gRes").querySelectorAll("[data-assign]").forEach((s) => (s.onchange = async () => {
       if (!s.value) return;
       const league = s.options[s.selectedIndex].text;
-      try { await api(`/api/admin/organizations/${s.value}/administrators`, { method: "POST", json: { golfer_id: Number(s.dataset.assign) } });
-        toast(`Now League Administrator of ${league}`); go("admin"); } catch (e) { toast(e.message, true); s.value = ""; }
+      try { const r = await api(`/api/admin/organizations/${s.value}/administrators`, { method: "POST", json: { golfer_id: Number(s.dataset.assign) } });
+        toast(`Now League Administrator of ${league}. ${r.invitation.sent ? inviteNote(r.invitation) : ""}`); go("admin"); } catch (e) { toast(e.message, true); s.value = ""; }
     }));
     $("#gRes").querySelectorAll("[data-gdel]").forEach((b) => (b.onclick = async () => {
       if (!confirm(`Permanently delete ${b.dataset.name}'s account? Golfers with playing history cannot be deleted.`)) return;

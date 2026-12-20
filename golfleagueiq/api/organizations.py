@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,6 +19,7 @@ from ..models import (
 )
 from ..security import audit, current_user, has_capability, require
 from ..services import league_day, notify, organizations as org_svc, reporting, schedule as sched_svc
+from ..services.invitations import send_invitation, site_address
 from ..services.roster_io import export_roster, import_roster
 from .common import file_response, get_org, money
 
@@ -131,7 +132,7 @@ def _member_dict(m: OrganizationMembership) -> dict:
             "name": g.full_name, "email": g.email, "phone": g.phone,
             "ghin_number": g.ghin.ghin_number if g.ghin else None, "handicap_index": g.handicap_index,
             "league_handicap": m.league_handicap, "points_quota": m.points_quota, "division": m.division,
-            "member_category": m.member_category, "roles": m.roles, "status": m.status}
+            "member_category": m.member_category, "roles": m.roles, "status": m.status, "signed_up": bool(g.auth_user_id)}
 
 
 def _guard_admin_role(user: Golfer, old_roles: list[str], new_roles: list[str]) -> None:
@@ -158,7 +159,8 @@ def list_members(org_id: int, user: Golfer = Depends(current_user), session: Ses
 
 
 @router.post("/{org_id}/members")
-def add_member(org_id: int, body: MemberIn, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+def add_member(org_id: int, body: MemberIn, request: Request, user: Golfer = Depends(current_user),
+               session: Session = Depends(get_session)):
     org = get_org(session, user, org_id, "manage_roster")
     if bad := set(body.roles) - set(ROLES):
         raise HTTPException(400, f"Unknown roles {sorted(bad)}")
@@ -184,7 +186,20 @@ def add_member(org_id: int, body: MemberIn, user: Golfer = Depends(current_user)
     audit(session, org_id, user, "add", "membership", None, {"golfer_id": golfer.id})
     session.commit()
     session.refresh(m)
-    return _member_dict(m)
+    invitation = send_invitation(session, user, golfer, org_id, site_address(request)) if golfer.email else None
+    return {**_member_dict(m), "invitation": invitation}
+
+
+@router.post("/{org_id}/members/{golfer_id}/invite")
+def invite_member(org_id: int, golfer_id: int, request: Request, user: Golfer = Depends(current_user),
+                  session: Session = Depends(get_session)):
+    """Email (again) a sign-in link to a member of this league who has not signed in yet."""
+    get_org(session, user, org_id, "manage_roster")
+    m = session.scalar(select(OrganizationMembership).where(
+        OrganizationMembership.organization_id == org_id, OrganizationMembership.golfer_id == golfer_id))
+    if m is None:
+        raise HTTPException(404, "Member not found")
+    return send_invitation(session, user, m.golfer, org_id, site_address(request))
 
 
 @router.patch("/{org_id}/members/{golfer_id}")

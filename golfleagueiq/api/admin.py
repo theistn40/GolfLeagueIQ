@@ -6,7 +6,7 @@ handicaps, roster uploads, the playing calendar and competitions.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
@@ -18,6 +18,7 @@ from ..models import (
 )
 from ..security import audit, current_user
 from ..services import organizations as org_svc
+from ..services.invitations import send_invitation, site_address
 
 router = APIRouter(prefix="/api/admin", tags=["super administrator"])
 
@@ -29,7 +30,8 @@ def superadmin(user: Golfer = Depends(current_user)) -> Golfer:
 
 
 def _admin_dict(m: OrganizationMembership) -> dict:
-    return {"golfer_id": m.golfer_id, "name": m.golfer.full_name, "email": m.golfer.email, "roles": m.roles}
+    return {"golfer_id": m.golfer_id, "name": m.golfer.full_name, "email": m.golfer.email, "roles": m.roles,
+            "signed_up": bool(m.golfer.auth_user_id)}
 
 
 @router.get("/organizations")
@@ -118,23 +120,25 @@ def _appoint(session: Session, org: Organization, actor: Golfer, person: AdminPe
 
 
 @router.post("/organizations")
-def create_league(body: NewLeague, user: Golfer = Depends(superadmin), session: Session = Depends(get_session)):
+def create_league(body: NewLeague, request: Request, user: Golfer = Depends(superadmin),
+                  session: Session = Depends(get_session)):
     org = org_svc.create_organization(session, user, body.name, body.kind, body.plan, body.plays_for_money,
                                       owner_membership=False)
     admin = _appoint(session, org, user, body.administrator) if body.administrator else None
     session.commit()
-    return {"id": org.id, "name": org.name, "administrator": _admin_dict(admin) if admin else None}
+    invitation = send_invitation(session, user, admin.golfer, org.id, site_address(request)) if admin else None
+    return {"id": org.id, "name": org.name, "administrator": _admin_dict(admin) if admin else None, "invitation": invitation}
 
 
 @router.post("/organizations/{org_id}/administrators")
-def add_league_admin(org_id: int, body: AdminPerson, user: Golfer = Depends(superadmin),
+def add_league_admin(org_id: int, body: AdminPerson, request: Request, user: Golfer = Depends(superadmin),
                      session: Session = Depends(get_session)):
     org = session.get(Organization, org_id)
     if org is None:
         raise HTTPException(404, "Organization not found")
     m = _appoint(session, org, user, body)
     session.commit()
-    return _admin_dict(m)
+    return {**_admin_dict(m), "invitation": send_invitation(session, user, m.golfer, org.id, site_address(request))}
 
 
 @router.delete("/organizations/{org_id}/administrators/{golfer_id}")
