@@ -57,16 +57,32 @@ def init_db(bind=None) -> None:
     from . import models  # noqa: F401  (register tables)
 
     bind = bind or engine
-    Base.metadata.create_all(bind=bind)
-    if bind.dialect.name == "postgresql":  # Supabase: lock every table again, including any new ones
-        apply_security_rules(bind)
-
-
-def apply_security_rules(bind) -> None:
+    if bind.dialect.name != "postgresql":
+        Base.metadata.create_all(bind=bind)
+        return
+    # Supabase. A web host may start several copies of the app at once: they take turns, or PostgreSQL
+    # refuses the second one's changes ("tuple concurrently updated") and that copy fails to start.
     with bind.connect() as c:
-        raw = c.connection.driver_connection
-        raw.execute_simple(RLS_FILE.read_text(encoding="utf-8"))
-        raw.commit()  # the pool's liveness check may have opened a transaction: save, or the rules are rolled back
+        try:
+            c.exec_driver_sql(f"select pg_advisory_lock({STARTUP_LOCK})")
+            c.commit()
+            Base.metadata.create_all(bind=c)
+            c.commit()
+            apply_security_rules(c)  # lock every table again, including any new ones
+            c.exec_driver_sql(f"select pg_advisory_unlock({STARTUP_LOCK})")
+            c.commit()
+        except BaseException:
+            c.invalidate()  # close this database connection, which also releases the turn
+            raise
+
+
+STARTUP_LOCK = 7240317  # any fixed number; only GolfLeagueIQ's startup uses it
+
+
+def apply_security_rules(c) -> None:
+    raw = c.connection.driver_connection
+    raw.execute_simple(RLS_FILE.read_text(encoding="utf-8"))
+    raw.commit()  # an earlier statement may have opened a transaction: save, or the rules are rolled back
 
 
 def get_session() -> Iterator[Session]:
