@@ -140,6 +140,13 @@ Render address) and add `http://127.0.0.1:8000/**` to **Redirect URLs** for use 
 email service sends only a few emails an hour: before inviting a whole league, connect your own email service under
 **Authentication → Emails → SMTP Settings**.
 
+## Hosting (Heroku)
+
+The `Procfile` and `.python-version` tell Heroku how to run GolfLeagueIQ. Set these config vars on the app
+(`heroku config:set ... -a golfleagueiq`): `USE_SUPABASE=yes`, `AUTH_MODE=supabase`, `PUBLIC_URL` (the app's https
+address), and `SUPABASE_DB_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` from `.env`. Deploy with `git push heroku main`.
+A hosted copy refuses to start unless `AUTH_MODE=supabase`.
+
 ## Hosting (Render)
 
 `render.yaml` describes the web service. In Render choose **New → Blueprint**, pick the GitHub repository, and paste

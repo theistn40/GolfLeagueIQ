@@ -9,7 +9,7 @@ SUPABASE_URL, SUPABASE_ANON_KEY - project address and publishable key, for the s
 AUTH_MODE     - "dev" (sign in by golfer ID; accepted only from the computer running the server) or "supabase"
                 (email and password, checked by your Supabase project). Hosted copies must use "supabase".
 PUBLIC_URL    - address players' phones use, e.g. https://golf.example.com (python main.py --phones sets it;
-                on Render it defaults to the site's own address).
+                on Render it defaults to the site's own address; on Heroku set it to the app's address).
 CORS_ORIGINS  - comma-separated other websites allowed to call the API. Default: none.
 """
 
@@ -63,7 +63,7 @@ class Settings:
 settings = Settings()
 
 # Hosted copies must not offer the ID sign-in: behind a web host's proxy the "this computer" check can be fooled.
-if os.getenv("RENDER") and settings.auth_mode != "supabase":
+if (os.getenv("RENDER") or os.getenv("DYNO")) and settings.auth_mode != "supabase":
     raise RuntimeError("This copy is running on a web host: set AUTH_MODE=supabase")
 
 # Proposed SaaS plans (architecture section 20). Prices are proposed, not validated.

@@ -93,7 +93,7 @@ const writeCache = (path, data) => localStorage.setItem(cacheKey(path), JSON.str
 async function cachedApi(path) {
   const saved = readCache(path);
   if (saved && offlineNow()) return saved;
-  try { const data = await api(path, { timeout: 5000 }); writeCache(path, data); return data; }
+  try { const data = await api(path, { timeout: 20000 }); writeCache(path, data); return data; }
   catch (e) { if (e.offline && saved) return saved; throw e; }
 }
 
@@ -607,7 +607,7 @@ async function sendQueue(force) {
   for (const eid of new Set(mine.map((x) => x.event))) {
     const batch = mine.filter((x) => x.event === eid);
     try {
-      await api(PLAY ? "/api/play/scores" : `/api/events/${eid}/scores`, { method: "PUT", timeout: 8000, json: { scores: batch.map(({ event, user, ...rest }) => rest) } });
+      await api(PLAY ? "/api/play/scores" : `/api/events/${eid}/scores`, { method: "PUT", timeout: 20000, json: { scores: batch.map(({ event, user, ...rest }) => rest) } });
       const sent = new Set(batch.map((x) => x.client_mutation_id));  // keep anything entered while this was sending
       saveQueue(queue().filter((x) => !sent.has(x.client_mutation_id)));
     } catch (e) {
