@@ -324,8 +324,14 @@ async function homeView(v) {
 /* ---------------- roster + import/export ---------------- */
 async function rosterView(v) {
   if (!S.org) return (v.innerHTML = '<div class="card">Create or join a league first.</div>');
-  const members = await api(`/api/organizations/${S.org}/members`);
+  const [members, teeNames] = await Promise.all([api(`/api/organizations/${S.org}/members`), api(`/api/organizations/${S.org}/tee-names`)]);
   const admin = isLeagueAdmin();
+  const teeBox = (m) => {  // the tees this golfer usually plays; empty = each date's own tees
+    const names = [...new Set([...teeNames, ...(m.tee_name ? [m.tee_name] : [])])];
+    if (!names.length) return `<input data-f="tee_name" data-g="${m.golfer_id}" value="${esc(m.tee_name || "")}" size="7" placeholder="e.g. White">`;
+    return `<select data-f="tee_name" data-g="${m.golfer_id}" aria-label="Tees for ${esc(m.name)}"><option value="">Date's tees</option>
+      ${names.map((n) => `<option ${n === m.tee_name ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  };
   v.innerHTML = `
     <h2>Master golfer roster <span class="pill">${members.length} golfers</span></h2>
     <div class="card">
@@ -365,7 +371,7 @@ async function rosterView(v) {
     <div class="card scroll"><table>
       <tr>${admin ? '<th><input type="checkbox" id="selAll" title="Select all"></th>' : ""}<th>Golfer</th>
         ${admin ? "<th>Email</th><th class=\"hide-sm\">Phone</th>" : ""}<th>GHIN</th><th class="num">Index</th>
-        <th class="num">League Hcp</th><th class="num">Quota</th><th>Division</th><th class="hide-sm">Roles</th><th>Status</th>${admin ? "<th></th>" : ""}</tr>
+        <th class="num">League Hcp</th><th class="num">Quota</th><th>Division</th><th>Tees</th><th class="hide-sm">Roles</th><th>Status</th>${admin ? "<th></th>" : ""}</tr>
       ${members.map((m) => `<tr>${admin ? `<td><input type="checkbox" class="sel" value="${m.golfer_id}"></td>` : ""}
         <td>${esc(m.last_name)}, ${esc(m.first_name)}${m.email && !admin ? ` <span class="muted small">${esc(m.email)}</span>` : ""}</td>
         ${admin ? `<td><input data-f="email" data-g="${m.golfer_id}" type="email" value="${esc(m.email || "")}" size="22" placeholder="add email"></td>
@@ -375,6 +381,7 @@ async function rosterView(v) {
         <td class="num">${admin ? `<input data-f="league_handicap" data-g="${m.golfer_id}" value="${fmtHi(m.league_handicap)}" size="4">` : fmtHi(m.league_handicap)}</td>
         <td class="num">${admin ? `<input data-f="points_quota" data-g="${m.golfer_id}" value="${m.points_quota ?? ""}" size="3">` : m.points_quota ?? ""}</td>
         <td>${admin ? `<input data-f="division" data-g="${m.golfer_id}" value="${esc(m.division || "")}" size="9">` : esc(m.division || "")}</td>
+        <td>${admin ? teeBox(m) : esc(m.tee_name || "")}</td>
         <td class="hide-sm small">${esc(m.roles.join(", "))}</td><td>${esc(m.status)}</td>
         ${admin ? `<td class="row" style="flex-wrap:nowrap">${m.email && !m.signed_up ? `<button class="small" data-invite="${m.golfer_id}" title="Email a sign-in link">Invite</button>` : ""}<button class="small" data-del="${m.golfer_id}" data-name="${esc(m.first_name + " " + m.last_name)}" title="Remove from league">Remove</button></td>` : ""}</tr>`).join("")}
     </table></div>`;
@@ -407,8 +414,8 @@ async function rosterView(v) {
       toast(`Player added. ${inviteNote(r.invitation)}`, r.invitation && !r.invitation.sent); go("roster");
     } catch (e) { toast(e.message, true); }
   };
-  // inline edits: contact details, GHIN, handicaps, quota, division
-  v.querySelectorAll("input[data-f]").forEach((inp) => inp.addEventListener("change", async () => {
+  // inline edits: contact details, GHIN, handicaps, quota, division, tees
+  v.querySelectorAll("input[data-f], select[data-f]").forEach((inp) => inp.addEventListener("change", async () => {
     const f = inp.dataset.f, raw = inp.value.trim();
     let val = raw === "" ? null : raw;
     if (val !== null && (f === "handicap_index" || f === "league_handicap")) val = parseHi(val);
@@ -527,8 +534,8 @@ async function dayView(v) {
         ${ev.pairings.map((p) => `<tr><td>${p.group}</td><td>${p.tee_time && ev.start_type !== "shotgun" ? esc(new Date(p.tee_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) : "Hole " + esc(p.label)}</td>
           <td>${p.golfer_ids.map((g) => esc(names[g] || g)).join(", ")}</td></tr>`).join("")}</table></div>` : ""}
       <h3>Field <span class="pill">${confirmed.length} confirmed</span></h3>
-      <div class="card scroll"><table><tr><th>Golfer</th><th>Status</th><th class="num">Index</th><th class="num">Course</th><th class="num">Playing</th><th class="num">Quota</th><th>Division</th><th>Game</th><th>Skins</th></tr>
-        ${ev.registrations.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td class="num">${fmtHi(r.handicap_index)}</td>
+      <div class="card scroll"><table><tr><th>Golfer</th><th>Status</th><th>Tees</th><th class="num">Index</th><th class="num">Course</th><th class="num">Playing</th><th class="num">Quota</th><th>Division</th><th>Game</th><th>Skins</th></tr>
+        ${ev.registrations.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.tee || "")}</td><td class="num">${fmtHi(r.handicap_index)}</td>
           <td class="num">${r.course_handicap ?? ""}</td><td class="num">${r.playing_handicap ?? ""}</td><td class="num">${r.quota ?? ""}</td>
           <td>${esc(r.division || "")}</td><td>${r.in_game ? "✓" : ""}</td><td>${r.in_skins ? "✓" : ""}</td></tr>`).join("")}</table></div>`;
   }
@@ -742,15 +749,23 @@ async function scoreView(v, background = false) {
   const n = data.cards[0].holes.length;
   const h = data.cards[0].holes[S.hole - 1];
   const scorer = PLAY && data.cards.find((c) => c.golfer_id === S.scorer);
+  // golfers may play different tees: one yardage in the header only if the whole group shares it
+  const yards = [...new Set(data.cards.map((c) => c.holes[S.hole - 1].yardage))];
+  const mixed = yards.length > 1;
+  const canTee = !PLAY && isAdmin() && data.tees?.length > 1;
+  const teeLine = (c) => canTee
+    ? `<select class="small" data-tee="${c.golfer_id}" aria-label="Tees for ${esc(c.name)}">${data.tees.map((t) =>
+        `<option value="${t.id}" ${t.id === c.tee_id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>`
+    : `${esc(c.tee || "")} tees`;
   v.innerHTML = `${PLAY ? `<div class="row phone-head"><b>${esc(data.event.name)}</b><span class="muted small">${esc(data.event.course)}</span>
       <button class="small" id="notMe">Scorer: ${esc(scorer.name)}</button></div>` : `<div class="row" style="margin-bottom:.75rem">${html}${groupSel}</div>`}
     ${offlineNow() ? '<div class="notice" id="offlineNote"><b>No connection.</b> Keep scoring. Scores are saved on this device and sent when reception returns.</div>' : ""}
     <div class="hole-head"><button id="prevH" aria-label="Previous hole">‹</button>
-      <div style="text-align:center"><div class="big">Hole ${h.hole}</div><div>Par ${h.par} · ${h.yardage ?? "—"} yds · SI ${h.stroke_index}</div>
+      <div style="text-align:center"><div class="big">Hole ${h.hole}</div><div>Par ${h.par}${mixed ? "" : ` · ${yards[0] ?? "—"} yds`} · SI ${h.stroke_index}</div>
       <div class="small">Group ${data.group} · ${S.hole}/${n}</div></div>
       <button id="nextH" aria-label="Next hole">›</button></div>
     ${data.cards.map((c) => { const ch = c.holes[S.hole - 1]; const val = ch.gross ?? ch.par; const isPending = pending.some((p) => p.golfer_id === c.golfer_id && p.hole === ch.hole);
-      return `<div class="player"><div><div class="name">${esc(c.name)}</div><div class="muted small">${c.division ? `${esc(c.division)} · ` : ""}Hcp ${c.playing_handicap ?? 0} · Quota ${c.quota ?? "—"}</div></div>
+      return `<div class="player"><div><div class="name">${esc(c.name)}</div><div class="muted small">${teeLine(c)}${mixed && ch.yardage ? ` · ${ch.yardage} yds` : ""} · ${c.division ? `${esc(c.division)} · ` : ""}Hcp ${c.playing_handicap ?? 0} · Quota ${c.quota ?? "—"}</div></div>
       <div class="stepper"><button data-d="-1" data-g="${c.golfer_id}">−</button><span class="gross" id="g${c.golfer_id}" style="${ch.gross == null ? "opacity:.35" : ""}">${val}</span>
         <button data-d="1" data-g="${c.golfer_id}">+</button></div>
       <div class="calc"><span>Strokes <b>${ch.strokes}</b></span><span>Net <b>${ch.net ?? "—"}</b></span><span>Points <b>${ch.points ?? "—"}</b></span>
@@ -761,6 +776,16 @@ async function scoreView(v, background = false) {
   bindPicker("score");
   if ($("#notMe")) $("#notMe").onclick = () => { S.scorer = null; go("score"); };
   if ($("#grpSel")) $("#grpSel").onchange = (e) => { S.group = Number(e.target.value); go("score"); };
+  v.querySelectorAll("[data-tee]").forEach((sel) => (sel.onchange = async () => {
+    if (S.dirty && !confirm("Scores on this hole that are not saved yet will be cleared. Change tees?")) return go("score");
+    sel.disabled = true;
+    try {
+      const r = await api(`/api/events/${S.event}/registrations/${sel.dataset.tee}/tee`, { method: "PUT", json: { tee_id: Number(sel.value) } });
+      toast(`${data.cards.find((c) => c.golfer_id === Number(sel.dataset.tee)).name}: ${r.tee} tees · handicap ${r.playing_handicap ?? 0}`);
+    } catch (err) { toast(err.message, true); }
+    S.drawn = null; S.dirty = false;
+    go("score");  // strokes, net and points follow the new handicap
+  }));
   const vals = {};
   data.cards.forEach((c) => { const ch = c.holes[S.hole - 1]; vals[c.golfer_id] = ch.gross ?? ch.par; });
   v.querySelectorAll(".stepper button").forEach((b) => (b.onclick = () => {
@@ -903,6 +928,13 @@ async function signupView(v) {
   const d = await api(`/api/organizations/${S.org}/signup`);
   const closes = (t) => new Date(t).toLocaleString([], { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const can = (e) => e.open || d.admin;  // administrators can sign up and cancel even after sign-up closes
+  const teeSel = (e, chosen, attrs, label) => `<select ${attrs} aria-label="${esc(label)}">${e.tees.map((t) =>
+    `<option value="${t.id}" ${t.id === chosen ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>`;
+  const myTee = (e) => {  // pick your tees before signing up, or change them while sign-up is open
+    const name = e.tees.find((t) => t.id === e.my_tee_id)?.name || "";
+    return can(e) ? `<label class="small row" style="gap:.3rem;flex-wrap:nowrap">Tees ${teeSel(e, e.my_tee_id, `data-mytee="${e.id}"`, "My tees")}</label>`
+      : `<span class="muted small">${esc(name)} tees</span>`;
+  };
   const action = (e) => {
     if (e.mine === "confirmed") return `<span class="pill ok">You're playing</span>${can(e) ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
     if (e.mine === "waitlist") return `<span class="pill">On the waiting list</span>${can(e) ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
@@ -916,7 +948,8 @@ async function signupView(v) {
       <div class="row" style="margin:.5rem 0"><select data-pick="${e.id}" aria-label="Player to sign up"><option value="">Choose a roster player…</option>
         ${free.map((m) => `<option value="${m.golfer_id}">${esc(m.name)}${m.substitute ? " (substitute)" : ""}</option>`).join("")}</select>
         <button class="primary small" data-add="${e.id}">Sign up player</button></div>
-      ${e.entries.length ? `<table class="small"><tr><th>Signed up</th><th></th><th></th></tr>${e.entries.map((x) => `<tr><td>${esc(x.name)}</td>
+      ${e.entries.length ? `<table class="small"><tr><th>Signed up</th><th>Tees</th><th></th><th></th></tr>${e.entries.map((x) => `<tr><td>${esc(x.name)}</td>
+        <td>${teeSel(e, x.tee_id, `data-etee="${e.id}" data-gid="${x.golfer_id}"`, `Tees for ${x.name}`)}</td>
         <td>${x.status === "waitlist" ? '<span class="pill">Waiting list</span>' : ""}</td>
         <td class="num"><button class="small danger" data-remove="${e.id}" data-gid="${x.golfer_id}" data-name="${esc(x.name)}">Remove</button></td></tr>`).join("")}</table>`
         : '<p class="muted small">Nobody signed up yet.</p>'}</div>`;
@@ -925,7 +958,7 @@ async function signupView(v) {
     <p class="muted">Sign-up closes at 12 noon the day before play. After that, if you can't play, ask for a substitute on the Substitutes page.</p>
     ${d.dates.map((e) => `<div class="card">
       <div class="row"><div><b>${esc(e.name)}</b><br>${esc(when(e.start_at))} · ${esc(e.course)} · ${esc(e.tee)} tees</div>
-        <div class="row" style="margin-left:auto">${action(e)}</div></div>
+        <div class="row" style="margin-left:auto">${myTee(e)}${action(e)}</div></div>
       <p class="small ${e.open ? "" : "neg"}">${e.open ? `Sign-up closes ${esc(closes(e.deadline))}` : `Sign-up closed ${esc(closes(e.deadline))}`}</p>
       ${d.admin ? adminBox(e) : `<details><summary>${e.players.length}${e.max_players ? ` of ${e.max_players}` : ""} signed up${e.waitlist.length ? ` · ${e.waitlist.length} waiting` : ""}</summary>
         <p class="small">${e.players.map(esc).join(", ") || "Nobody yet"}${e.waitlist.length ? `<br><b>Waiting list:</b> ${e.waitlist.map(esc).join(", ")}` : ""}</p></details>`}
@@ -942,8 +975,23 @@ async function signupView(v) {
   }));
   v.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = () => confirm(`Remove ${b.dataset.name} from this date?`) && busy(b, async () => {
     await api(`/api/events/${b.dataset.remove}/registrations/${b.dataset.gid}`, { method: "DELETE" }); toast(`${b.dataset.name} removed`); go("signup"); })));
+  const changeTee = async (sel, eventId, golferId, who) => {
+    sel.disabled = true;
+    try {
+      const r = await api(`/api/events/${eventId}/registrations/${golferId}/tee`, { method: "PUT", json: { tee_id: Number(sel.value) } });
+      toast(`${who}: ${r.tee} tees${r.course_handicap != null ? ` · handicap ${r.playing_handicap}` : ""}`);
+      sel.disabled = false;
+    } catch (err) { toast(err.message, true); go("signup"); }  // show the tees that were kept
+  };
+  v.querySelectorAll("[data-mytee]").forEach((sel) => (sel.onchange = () => {
+    const e = d.dates.find((x) => x.id === Number(sel.dataset.mytee));
+    if (["confirmed", "waitlist"].includes(e.mine)) changeTee(sel, e.id, S.me.id, "You");  // not signed up yet: used by Sign up
+  }));
+  v.querySelectorAll("[data-etee]").forEach((sel) => (sel.onchange = () =>
+    changeTee(sel, sel.dataset.etee, sel.dataset.gid, sel.closest("tr").firstElementChild.textContent)));
   v.querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => busy(b, async () => {
-    const [r] = await api(`/api/events/${b.dataset.join}/registrations`, { method: "POST", json: {} });
+    const tee = v.querySelector(`[data-mytee="${b.dataset.join}"]`);
+    const [r] = await api(`/api/events/${b.dataset.join}/registrations`, { method: "POST", json: tee ? { tee_id: Number(tee.value) } : {} });
     toast(r.status === "waitlist" ? "The field is full: you're on the waiting list" : "You're signed up"); go("signup"); })));
   v.querySelectorAll("[data-leave]").forEach((b) => (b.onclick = () => confirm("Cancel your sign-up for this date?") && busy(b, async () => {
     await api(`/api/events/${b.dataset.leave}/registrations/${S.me.id}`, { method: "DELETE" }); toast("Sign-up cancelled"); go("signup"); })));

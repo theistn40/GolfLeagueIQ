@@ -32,7 +32,7 @@ from ..engine.skins import SkinsConfig, calculate_skins
 from ..engine.statistics import tally_to_par
 from ..engine.types import HoleInfo, PlayerRound
 from ..models import (
-    CompetitionResult, Event, EventCompetition, EventRegistration, FinancialTransaction, Golfer,
+    CompetitionResult, CourseTee, Event, EventCompetition, EventRegistration, FinancialTransaction, Golfer,
     HoleScore, Organization, OrganizationMembership, Pairing, PayoutRecord, PlayerStatistic, PrizePool,
     QuotaHistory, Round, SkinsResultRow,
 )
@@ -104,8 +104,10 @@ def check_signup_open(event: Event) -> None:
                                  "Ask for a substitute on the Substitutes page, or contact your league administrator.")
 
 
-def register(session: Session, event: Event, golfer_ids: list[int], in_game=True, in_skins=True) -> list[EventRegistration]:
+def register(session: Session, event: Event, golfer_ids: list[int], in_game=True, in_skins=True,
+             tee_id: int | None = None) -> list[EventRegistration]:
     _require_status(event, "scheduled", "registration_open", "locked")
+    check_tee(event, tee_id)
     out = []
     current = [r for r in event.registrations if r.status == "confirmed"]
     for gid in golfer_ids:
@@ -123,6 +125,8 @@ def register(session: Session, event: Event, golfer_ids: list[int], in_game=True
         elif reg.status != "confirmed":
             reg.status = "waitlist" if full else "confirmed"
         reg.in_game, reg.in_skins = in_game, in_skins
+        if tee_id is not None:
+            reg.tee_id = tee_id
         if reg.status == "confirmed":
             current.append(reg)
         out.append(reg)
@@ -143,27 +147,75 @@ def withdraw(session: Session, event: Event, golfer_id: int) -> None:
 
 # ---------------- steps 5-6: handicaps, quotas, divisions ----------------
 
-def holes_for(event: Event) -> list[HoleInfo]:
-    yard = event.tee.yardages or {}
+def holes_for(event: Event, tee: CourseTee | None = None) -> list[HoleInfo]:
+    yard = (tee or event.tee).yardages or {}
     return [HoleInfo(h.number, h.par, h.stroke_index, yard.get(str(h.number))) for h in event.course.holes]
+
+
+# ---------------- each player's tees ----------------
+
+def _membership(session: Session, event: Event, golfer_id: int) -> OrganizationMembership | None:
+    return session.scalar(select(OrganizationMembership).where(
+        OrganizationMembership.organization_id == event.organization_id, OrganizationMembership.golfer_id == golfer_id))
+
+
+def player_tee(session: Session, event: Event, reg: EventRegistration, m: OrganizationMembership | None = None) -> CourseTee:
+    """The tees a golfer plays on this date: chosen for the date, else their roster tees (matched by name
+    on this course), else the date's tees."""
+    tees = event.course.tees
+    if reg.tee_id:
+        chosen = next((t for t in tees if t.id == reg.tee_id), None)
+        if chosen:
+            return chosen
+    m = m or _membership(session, event, reg.golfer_id)
+    if m and m.tee_name:
+        named = next((t for t in tees if t.name.strip().lower() == m.tee_name.strip().lower()), None)
+        if named:
+            return named
+    return event.tee
+
+
+def check_tee(event: Event, tee_id: int | None) -> None:
+    if tee_id is not None and not any(t.id == tee_id for t in event.course.tees):
+        raise HTTPException(400, "Those tees are not on this date's course")
+
+
+def _set_handicap(event: Event, reg: EventRegistration, tee: CourseTee) -> None:
+    """Course and playing handicap from the frozen index on the golfer's own tees. The course rating
+    minus par term evens out golfers playing different tees (World Handicap System)."""
+    if reg.handicap_index is not None:
+        reg.course_handicap = course_handicap(reg.handicap_index, tee.slope, tee.course_rating, tee.par)
+        reg.playing_handicap = playing_handicap(reg.course_handicap, event.settings.get("handicap_allowance_pct", 100))
+    else:
+        reg.course_handicap = reg.playing_handicap = 0
+
+
+TEE_CHANGEABLE = ("scheduled", "registration_open", "locked", "live")
+
+
+def set_player_tee(session: Session, event: Event, reg: EventRegistration, tee_id: int | None, actor: Golfer) -> CourseTee:
+    """Change one golfer's tees for this date. Once handicaps are locked, that golfer's course and playing
+    handicap are worked out again for the new tees; their quota and division stay as locked."""
+    if event.status not in TEE_CHANGEABLE:
+        raise HTTPException(409, "Results have been calculated: tees can no longer change")
+    check_tee(event, tee_id)
+    reg.tee_id = tee_id
+    tee = player_tee(session, event, reg)
+    if event.status in ("locked", "live") and reg.status == "confirmed":
+        _set_handicap(event, reg, tee)
+    audit(session, event.organization_id, actor, "tee", "event_registration", reg.id, {"golfer_id": reg.golfer_id, "tee": tee.name})
+    return tee
 
 
 def _freeze(session: Session, event: Event, regs: list[EventRegistration]) -> None:
     """Fix the day-of-play handicap, quota and division of these confirmed players."""
     s = event.settings
     qcfg = QuotaConfig.from_dict(s.get("quota"))
-    tee = event.tee
     for reg in regs:
-        m = session.scalar(select(OrganizationMembership).where(
-            OrganizationMembership.organization_id == event.organization_id,
-            OrganizationMembership.golfer_id == reg.golfer_id))
+        m = _membership(session, event, reg.golfer_id)
         index = m.league_handicap if (s.get("use_league_handicap") and m.league_handicap is not None) else reg.golfer.handicap_index
         reg.handicap_index = index
-        if index is not None:
-            reg.course_handicap = course_handicap(index, tee.slope, tee.course_rating, tee.par)
-            reg.playing_handicap = playing_handicap(reg.course_handicap, s.get("handicap_allowance_pct", 100))
-        else:
-            reg.course_handicap = reg.playing_handicap = 0
+        _set_handicap(event, reg, player_tee(session, event, reg, m))
         if m.points_quota is None:
             q = initial_quota(qcfg, reg.course_handicap)
             if q is not None:
@@ -366,10 +418,11 @@ def player_rounds(session: Session, event: Event, only: str | None = None) -> li
 
 def scorecard(session: Session, event: Event, golfer_id: int) -> dict:
     """Mobile scorecard data: gross entered; strokes, net, points computed by the engine."""
-    holes = holes_for(event)
     reg = next((r for r in event.registrations if r.golfer_id == golfer_id), None)
     if reg is None:
         raise HTTPException(404, "Golfer not registered")
+    tee = player_tee(session, event, reg)
+    holes = holes_for(event, tee)  # yardages from the golfer's own tees
     pr = next((p for p in player_rounds(session, event) if p.player_id == golfer_id), None)
     cfg = DogfightConfig.from_dict(event.settings.get("dogfight"))
     from ..engine.handicap import strokes_per_hole
@@ -378,7 +431,7 @@ def scorecard(session: Session, event: Event, golfer_id: int) -> dict:
     pts = score_round(pr, holes, cfg).hole_points if pr else {}
     return {
         "golfer_id": golfer_id, "name": reg.golfer.full_name, "division": reg.division,
-        "playing_handicap": reg.playing_handicap, "quota": reg.quota,
+        "playing_handicap": reg.playing_handicap, "quota": reg.quota, "tee_id": tee.id, "tee": tee.name,
         "holes": [{"hole": h.number, "par": h.par, "stroke_index": h.stroke_index, "yardage": h.yardage,
                    "strokes": strokes.get(h.number, 0), "gross": pr.gross.get(h.number) if pr else None,
                    "net": net.get(h.number), "points": pts.get(h.number)} for h in holes],

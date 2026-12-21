@@ -55,6 +55,12 @@ def create_event(org_id: int, body: EventIn, user: Golfer = Depends(current_user
     return event_detail(ev.id, user, session)
 
 
+def tee_options(e: Event) -> list[dict]:
+    """The tees on a date's course, longest first, for the tee boxes."""
+    return [{"id": t.id, "name": t.name, "par": t.par, "slope": t.slope, "course_rating": t.course_rating}
+            for t in sorted(e.course.tees, key=lambda t: -(sum((t.yardages or {}).values()) or t.course_rating))]
+
+
 @router.get("/events/{event_id}")
 def event_detail(event_id: int, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     e = get_event(session, user, event_id)
@@ -68,10 +74,12 @@ def event_detail(event_id: int, user: Golfer = Depends(current_user), session: S
         "settings": settings, "rules_version": e.rules_version, "max_players": e.max_players,
         "competitions": [{"id": c.id, "type": c.competition_type, "by_division": c.by_division,
                           "is_money_game": c.is_money_game, "config": c.config} for c in e.competitions],
+        "tees": tee_options(e),
         "registrations": [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "status": r.status,
                            "in_game": r.in_game, "in_skins": r.in_skins, "handicap_index": r.handicap_index,
                            "course_handicap": r.course_handicap, "playing_handicap": r.playing_handicap,
-                           "quota": r.quota, "division": r.division, "team": r.team}
+                           "quota": r.quota, "division": r.division, "team": r.team,
+                           "tee_id": (t := league_day.player_tee(session, e, r)).id, "tee": t.name}
                           for r in sorted(e.registrations, key=lambda r: r.golfer.last_name)],
         "pairings": [{"group": p.group_number, "tee_time": p.tee_time, "starting_hole": p.starting_hole,
                       "label": p.starting_label, "golfer_ids": p.golfer_ids, "scorekeeper_id": p.scorekeeper_id}
@@ -166,6 +174,7 @@ class RegisterIn(BaseModel):
     golfer_ids: list[int] | None = None  # omitted = register myself
     in_game: bool = True
     in_skins: bool = True
+    tee_id: int | None = None  # omitted = the golfer's roster tees, or the date's tees
 
 
 @router.post("/events/{event_id}/registrations")
@@ -177,7 +186,7 @@ def register(event_id: int, body: RegisterIn, user: Golfer = Depends(current_use
         require(session, user, e.organization_id, "manage_events")
     elif not has_capability(session, user, e.organization_id, "manage_events"):
         league_day.check_signup_open(e)
-    regs = league_day.register(session, e, ids, body.in_game, body.in_skins)
+    regs = league_day.register(session, e, ids, body.in_game, body.in_skins, body.tee_id)
     if e.status == "locked":
         session.flush()
         league_day.add_late_players(session, e, regs)
@@ -199,6 +208,31 @@ def withdraw(event_id: int, golfer_id: int, user: Golfer = Depends(current_user)
         league_day.remove_from_groups(session, e, golfer_id)
     session.commit()
     return {"ok": True}
+
+
+class TeeIn(BaseModel):
+    tee_id: int | None = None  # empty = back to the golfer's roster tees, or the date's tees
+
+
+@router.put("/events/{event_id}/registrations/{golfer_id}/tee")
+def change_tee(event_id: int, golfer_id: int, body: TeeIn, user: Golfer = Depends(current_user),
+               session: Session = Depends(get_session)):
+    """A golfer changes their own tees while sign-up is open; administrators change anyone's until results
+    are calculated (Sign Up and Live Scoring). After locking, that golfer's handicap is worked out again."""
+    e = get_event(session, user, event_id)
+    if not has_capability(session, user, e.organization_id, "manage_events"):
+        if golfer_id != user.id:
+            raise HTTPException(403, "Only administrators can change another golfer's tees")
+        league_day.check_signup_open(e)
+        if e.status not in ("scheduled", "registration_open"):
+            raise HTTPException(409, "Handicaps are locked. Ask your league administrator to change your tees.")
+    reg = next((r for r in e.registrations if r.golfer_id == golfer_id and r.status in ("confirmed", "waitlist")), None)
+    if reg is None:
+        raise HTTPException(404, "Not signed up for this date")
+    tee = league_day.set_player_tee(session, e, reg, body.tee_id, user)
+    session.commit()
+    return {"golfer_id": golfer_id, "tee_id": tee.id, "tee": tee.name, "course_handicap": reg.course_handicap,
+            "playing_handicap": reg.playing_handicap}
 
 
 @router.post("/events/{event_id}/lock")
@@ -305,7 +339,7 @@ def scorecard(event_id: int, golfer_id: int, user: Golfer = Depends(current_user
 def group_cards(session: Session, e: Event, pairing: Pairing, groups: list[int]) -> dict:
     """One group's scorecards, with the scoring rules so a phone can total them without a connection."""
     return {"group": pairing.group_number, "label": pairing.starting_label, "tee_time": pairing.tee_time, "all_groups": groups,
-            "scoring": DogfightConfig.from_dict(e.settings.get("dogfight")).to_dict(),
+            "scoring": DogfightConfig.from_dict(e.settings.get("dogfight")).to_dict(), "tees": tee_options(e),
             "cards": [league_day.scorecard(session, e, gid) for gid in pairing.golfer_ids]}
 
 

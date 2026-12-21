@@ -99,6 +99,8 @@ class OrganizationMembership(TimestampMixin, Base):
     league_handicap: Mapped[float | None] = mapped_column(Float)
     points_quota: Mapped[int | None] = mapped_column(Integer)
     division: Mapped[str | None] = mapped_column(String(60))
+    # the tees this golfer usually plays, by name ("White"), so it fits whichever course a date uses
+    tee_name: Mapped[str | None] = mapped_column(String(40))
     organization: Mapped[Organization] = relationship(back_populates="memberships")
     golfer: Mapped[Golfer] = relationship(back_populates="memberships")
 
@@ -307,6 +309,8 @@ class EventRegistration(TimestampMixin, Base):
     quota: Mapped[int | None] = mapped_column(Integer)
     division: Mapped[str | None] = mapped_column(String(60))
     team: Mapped[str | None] = mapped_column(String(40))
+    # tees chosen for this date; empty = the golfer's roster tees, or else the date's tees
+    tee_id: Mapped[int | None] = mapped_column(ForeignKey("course_tees.id", ondelete="SET NULL"))
     event: Mapped[Event] = relationship(back_populates="registrations")
     golfer: Mapped[Golfer] = relationship()
 

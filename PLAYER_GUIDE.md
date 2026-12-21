@@ -52,7 +52,10 @@ On a small screen, swipe the tab bar left and right to see them all.
 
 ## 3. Signing up to play (Sign Up tab)
 
-- Press **Sign up** on the date you want. You'll see **You're playing**.
+- Check the **Tees** box next to the date. It starts on the tees your league set for you; pick other tees
+  if you want to play them that day. Your handicap is worked out on the tees you play.
+- Press **Sign up** on the date you want. You'll see **You're playing**. You can change your tees until
+  sign-up closes; after that, ask your league administrator.
 - If the field is full, you go on the **waiting list**.
 - Changed your mind? Press **Cancel**.
 - Open *"… signed up"* under a date to see who else is playing.

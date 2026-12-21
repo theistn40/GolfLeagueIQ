@@ -4,7 +4,7 @@ import ssl
 from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, make_url
+from sqlalchemy import create_engine, event, inspect, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -59,6 +59,8 @@ def init_db(bind=None) -> None:
     bind = bind or engine
     if bind.dialect.name != "postgresql":
         Base.metadata.create_all(bind=bind)
+        with bind.begin() as c:
+            add_missing_columns(c)
         return
     # Supabase. A web host may start several copies of the app at once: they take turns, or PostgreSQL
     # refuses the second one's changes ("tuple concurrently updated") and that copy fails to start.
@@ -68,12 +70,32 @@ def init_db(bind=None) -> None:
             c.commit()
             Base.metadata.create_all(bind=c)
             c.commit()
+            add_missing_columns(c)
+            c.commit()
             apply_security_rules(c)  # lock every table again, including any new ones
             c.exec_driver_sql(f"select pg_advisory_unlock({STARTUP_LOCK})")
             c.commit()
         except BaseException:
             c.invalidate()  # close this database connection, which also releases the turn
             raise
+
+
+def add_missing_columns(c) -> list[str]:
+    """create_all makes new tables but never changes existing ones. Add the optional columns a newer
+    version of GolfLeagueIQ introduced to tables that already exist. Only adds; never drops or alters."""
+    existing = inspect(c)
+    added = []
+    for table in Base.metadata.sorted_tables:
+        if not existing.has_table(table.name):
+            continue
+        have = {col["name"] for col in existing.get_columns(table.name)}
+        for col in table.columns:
+            if col.name in have or not col.nullable or col.primary_key:
+                continue
+            kind = col.type.compile(dialect=c.dialect)
+            c.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {kind}')
+            added.append(f"{table.name}.{col.name}")
+    return added
 
 
 STARTUP_LOCK = 7240317  # any fixed number; only GolfLeagueIQ's startup uses it

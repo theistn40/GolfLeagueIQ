@@ -113,6 +113,12 @@ email gets an invitation email automatically.
 **Edit a player:** type straight into the table (email, phone, GHIN, index, league handicap, quota or
 division). Each box saves when you leave it, and a "Saved" message appears.
 
+**Tees:** the **Tees** box sets the tees each player usually plays, for example *White* or *Gold*. It lists
+the tee names on the courses your league plays. Every playing date then starts that player on those tees
+(matched by name on that date's course). *Date's tees* means they play the tees you chose for the date.
+A player can still pick other tees for one date at sign-up, and you can change them at sign-up or during
+live scoring.
+
 **Invite players to sign in**
 - Roster uploads **do not** send emails. Afterwards, press
   **Email invitations to everyone not signed in yet**. That's up to 100 emails an hour.
@@ -204,6 +210,17 @@ The group must open its scorecard once while connected.
 Until you press **Approve final results**, go to **Live Scoring**, choose the date and the
 **Group** box, move to the hole with **‹ ›**, fix the score with **− +**, and press **Save hole**. Then press
 **Calculate results & payouts** again.
+
+### Players on different tees
+
+Each player's course handicap is worked out on their own tees: slope, course rating and par of those tees
+(World Handicap System), so players on longer and shorter tees compete fairly in the same game.
+- **Sign Up page:** in the *Administrator* box, each player has a **Tees** box. Change it at any time until
+  results are calculated.
+- **Live Scoring:** each player's line has a **Tees** box. Changing it during play works out that player's
+  handicap again, and their strokes, net scores and points follow. Their quota and division stay as locked.
+  When a group plays different tees, each player's line shows their own yardage.
+- **League Day:** the *Field* table shows everyone's tees.
 
 ### Reports
 

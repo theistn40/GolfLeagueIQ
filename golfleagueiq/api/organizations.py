@@ -14,7 +14,7 @@ from ..engine.calendar import weekly_dates
 from ..fileio.roster import template_rows
 from ..fileio.tables import export_table
 from ..models import (
-    ROLES, AuditLog, Event, EventRegistration, FinancialTransaction, Golfer, HandicapHistory, Organization, OrganizationMembership,
+    ROLES, AuditLog, CourseTee, Event, EventRegistration, FinancialTransaction, Golfer, HandicapHistory, Organization, OrganizationMembership,
     QuotaHistory, RecurringSchedule, Season,
 )
 from ..security import audit, current_user, has_capability, require
@@ -114,6 +114,21 @@ class MemberPatch(BaseModel):
     division: str | None = None
     member_category: str | None = None
     handicap_index: float | None = Field(None, ge=-10, le=54)
+    tee_name: str | None = Field(None, max_length=40)  # the tees this golfer usually plays; empty = the date's tees
+
+
+@router.get("/{org_id}/tee-names")
+def tee_names(org_id: int, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
+    """Tee names on the courses this league plays (its playing dates and schedules), for the roster's tee box."""
+    get_org(session, user, org_id)
+    course_ids = set(session.scalars(select(Event.course_id).where(Event.organization_id == org_id)))
+    course_ids |= {c for c in session.scalars(select(RecurringSchedule.course_id).where(
+        RecurringSchedule.organization_id == org_id)) if c}
+    names: dict[str, int] = {}
+    for t in session.scalars(select(CourseTee).where(CourseTee.course_id.in_(course_ids))):
+        length = sum((t.yardages or {}).values()) or int(t.course_rating * 100)
+        names[t.name] = max(names.get(t.name, 0), length)
+    return sorted(names, key=lambda n: -names[n])  # longest tees first
 
 
 def _member_dict(m: OrganizationMembership) -> dict:
@@ -122,7 +137,7 @@ def _member_dict(m: OrganizationMembership) -> dict:
             "name": g.full_name, "email": g.email, "phone": g.phone,
             "ghin_number": g.ghin.ghin_number if g.ghin else None, "handicap_index": g.handicap_index,
             "league_handicap": m.league_handicap, "points_quota": m.points_quota, "division": m.division,
-            "member_category": m.member_category, "roles": m.roles, "status": m.status, "signed_up": bool(g.auth_user_id)}
+            "member_category": m.member_category, "tee_name": m.tee_name, "roles": m.roles, "status": m.status, "signed_up": bool(g.auth_user_id)}
 
 
 def _guard_admin_role(user: Golfer, old_roles: list[str], new_roles: list[str]) -> None:

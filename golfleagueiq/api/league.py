@@ -19,6 +19,7 @@ from ..engine.handicap import net_scores
 from ..models import (Event, EventRegistration, Golfer, LeagueMessage, LeaguePhoto, Notification, OrganizationMembership,
                       Pairing, PayoutRecord, PlayerStatistic, Round, SubstituteRequest)
 from ..security import current_user, has_capability, require, require_this_computer
+from .events import tee_options
 from ..services import league_day
 from ..services.notify import notify
 from .common import get_event, get_org
@@ -119,13 +120,18 @@ def signup_dates(org_id: int, user: Golfer = Depends(current_user), session: Ses
     out = []
     for e in shown:
         regs = sorted((r for r in e.registrations if r.status in ("confirmed", "waitlist")), key=lambda r: (r.golfer.last_name, r.golfer.first_name))
-        mine = next((r.status for r in e.registrations if r.golfer_id == user.id), None)
+        my_reg = next((r for r in e.registrations if r.golfer_id == user.id), None)
+        mine = my_reg.status if my_reg else None
         deadline = league_day.signup_deadline(e)
+        # the tees I would play: chosen for this date, else my roster tees, else the date's tees
+        my_tee = league_day.player_tee(session, e, my_reg if mine in ("confirmed", "waitlist") else EventRegistration(golfer_id=user.id))
         row = {**_event_dict(e), "deadline": deadline, "open": now < deadline and e.status != "locked", "mine": mine,
                "max_players": e.max_players, "players": [r.golfer.full_name for r in regs if r.status == "confirmed"],
-               "waitlist": [r.golfer.full_name for r in regs if r.status == "waitlist"]}
+               "waitlist": [r.golfer.full_name for r in regs if r.status == "waitlist"],
+               "tees": tee_options(e), "my_tee_id": my_tee.id}
         if admin:  # administrators sign players up and remove them at any time until play starts
-            row["entries"] = [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "status": r.status} for r in regs]
+            row["entries"] = [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "status": r.status,
+                               "tee_id": league_day.player_tee(session, e, r).id} for r in regs]
         out.append(row)
     result = {"dates": out, "later": len(upcoming) - len(shown), "admin": admin}
     if admin:

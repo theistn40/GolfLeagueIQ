@@ -10,7 +10,7 @@
 body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 /* golf course scene: pale behind the pages, stronger on the sign-in screen */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .7;
-  background: url(/static/course.svg?v=15) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
+  background: url(/static/course.svg?v=16) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
 body:has(#login:not([hidden]))::before { opacity: 1; background-size: max(100%, 1300px) auto, auto; }
 .topbar { display: flex; gap: .75rem; align-items: center; padding: 0 1rem; height: var(--bar); background: var(--mown), var(--green); color: #fff;
   position: sticky; top: 0; z-index: 5; }

@@ -42,7 +42,13 @@ def update_course(session: Session, course: GolfCourse, actor: Golfer, holes: li
         {h["number"]: (h["par"], h["stroke_index"]) for h in holes}
     changed_tees = {t["id"] for t in tees if t.get("id") and any(t[k] != getattr(old_tees[t["id"]], k) for k in TEE_SCORING)}
     started = len(upcoming) < len(events)
-    reopen = [e for e in upcoming if holes_changed or e.tee_id in changed_tees]
+    reopen = [e for e in upcoming if holes_changed or e.tee_id in changed_tees
+              or any(r.tee_id in changed_tees for r in e.registrations)]
+    # a golfer whose chosen tees are removed goes back to their roster tees, or the date's tees
+    for e in upcoming:
+        for r in e.registrations:
+            if r.tee_id in removed:
+                r.tee_id = None
 
     if started and (holes_changed or changed_tees or removed):
         new = GolfCourse(facility_id=course.facility_id, name=name, holes_count=len(holes), revision=course.revision + 1,
@@ -59,6 +65,9 @@ def update_course(session: Session, course: GolfCourse, actor: Golfer, holes: li
             x.course_id, x.tee_id = new.id, tee.id
             if isinstance(x, Event):
                 x.course, x.tee = new, tee
+                for r in x.registrations:  # golfers' chosen tees move to the new version of the course
+                    if r.tee_id in tee_for:
+                        r.tee_id = tee_for[r.tee_id].id
         source = session.get(CourseSource, course.id)
         if source:
             values = {"source": source.source, "source_id": source.source_id, "attribution": source.attribution}
