@@ -132,10 +132,10 @@ def test_training_slides_for_administrators_only(client, superadmin):
     player = {"X-User-Id": str(jo["golfer_id"])}
     for who in (pat, superadmin):
         info = client.get("/api/admin/training", headers=who).json()
-        assert info["slides"] == 18 and info["deck"] is True
+        assert info["slides"] == 20 and info["deck"] is True
         r = client.get("/api/admin/training/slides/1", headers=who)
         assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
-        assert client.get("/api/admin/training/slides/19", headers=who).status_code == 404
+        assert client.get("/api/admin/training/slides/21", headers=who).status_code == 404
         r = client.get("/api/admin/training/deck", headers=who)
         assert r.status_code == 200 and r.content[:2] == b"PK" and "attachment" in r.headers["content-disposition"]
     # players, and anyone not signed in, get nothing
