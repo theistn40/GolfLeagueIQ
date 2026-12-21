@@ -215,7 +215,9 @@ def _freeze(session: Session, event: Event, regs: list[EventRegistration]) -> No
         m = _membership(session, event, reg.golfer_id)
         index = m.league_handicap if (s.get("use_league_handicap") and m.league_handicap is not None) else reg.golfer.handicap_index
         reg.handicap_index = index
-        _set_handicap(event, reg, player_tee(session, event, reg, m))
+        tee = player_tee(session, event, reg, m)
+        reg.tee_id = tee.id  # fixed with the handicap: a later roster change does not move a locked date
+        _set_handicap(event, reg, tee)
         if m.points_quota is None:
             q = initial_quota(qcfg, reg.course_handicap)
             if q is not None:

@@ -64,6 +64,9 @@ def test_roster_tees_follow_the_golfer_to_each_date(client, admin, league):
     client.post(f"/api/events/{e}/lock", headers=admin)
     field = regs(client, admin, e)
     assert (field[a]["course_handicap"], field[c]["course_handicap"]) == (14, 8)  # White rates 2 under par
+    # a roster change after locking does not move the locked date (its handicaps were worked out on those tees)
+    client.patch(f"/api/organizations/{oid}/members/{c}", headers=admin, json={"tee_name": "Blue"})
+    assert (regs(client, admin, e)[c]["tee"], regs(client, admin, e)[c]["course_handicap"]) == ("White", 8)
 
 
 def test_players_change_their_tees_while_sign_up_is_open(client, admin, league):
