@@ -4,12 +4,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from golfleagueiq.api import play as play_api
+from helpers import make_league
 
 
 @pytest.fixture()
 def league(client, admin, course_payload):
     """A league with eight golfers, a course and one playing date."""
-    oid = client.post("/api/organizations", headers=admin, json={"name": "Test League", "plan": "golf_group"}).json()["id"]
+    oid = make_league(client, admin, "Test League", "golf_group")
     for i in range(7):
         client.post(f"/api/organizations/{oid}/members", headers=admin, json={"first_name": f"P{i}", "last_name": "Layer", "handicap_index": i + 5.0})
     course_payload["tees"].append({"name": "Gold", "course_rating": 69.0, "slope": 110, "par": 72})
@@ -165,7 +166,7 @@ def test_edit_limits(client, admin, league, db):
     s.commit()
     other = {"X-User-Id": str(g.id)}
     assert put_course(client, other, c).status_code == 403
-    client.post("/api/organizations", headers=other, json={"name": "Other League", "plan": "golf_group"})
+    make_league(client, other, "Other League", "golf_group")
     assert put_course(client, other, c).status_code == 403
 
 

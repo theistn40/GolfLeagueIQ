@@ -10,6 +10,7 @@ import pytest
 
 from golfleagueiq.models import Golfer
 from golfleagueiq.services import course_directory as cd
+from helpers import make_league
 
 PARS = [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 4, 3, 5, 4, 4, 3, 4, 5]
 SI = [7, 1, 15, 11, 3, 13, 17, 5, 9, 8, 2, 16, 12, 4, 14, 18, 6, 10]
@@ -44,7 +45,7 @@ def loaded(db):
 
 @pytest.fixture()
 def league(client, admin):
-    client.post("/api/organizations", headers=admin, json={"name": "Test League", "plan": "golf_group"})
+    make_league(client, admin, "Test League", "golf_group")
 
 
 def test_draft_is_complete_for_a_good_record():

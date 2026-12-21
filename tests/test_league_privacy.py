@@ -1,6 +1,7 @@
 """One league never sees another league's players."""
 
 from golfleagueiq.models import Golfer
+from helpers import make_league
 
 
 def two_leagues(client, db):
@@ -9,8 +10,8 @@ def two_leagues(client, db):
     s.add_all([a_admin, b_admin])
     s.commit()
     A, B = {"X-User-Id": str(a_admin.id)}, {"X-User-Id": str(b_admin.id)}
-    a = client.post("/api/organizations", headers=A, json={"name": "League A", "plan": "golf_group"}).json()["id"]
-    b = client.post("/api/organizations", headers=B, json={"name": "League B", "plan": "golf_group"}).json()["id"]
+    a = make_league(client, A, "League A", "golf_group")
+    b = make_league(client, B, "League B", "golf_group")
     secret = client.post(f"/api/organizations/{b}/members", headers=B, json={
         "first_name": "Only", "last_name": "InB", "email": "onlyb@example.com", "phone": "555-0100"}).json()["golfer_id"]
     return A, B, a, b, secret

@@ -3,11 +3,11 @@ import io
 from openpyxl import load_workbook
 
 from conftest import PARS
+from helpers import make_league
 
 
 def _setup_league(client, admin, course_payload, n_players=12):
-    org = client.post("/api/organizations", json={"name": "Wed Dogfight", "plan": "golf_league"}, headers=admin).json()
-    oid = org["id"]
+    oid = make_league(client, admin, "Wed Dogfight", "golf_league")
     course = client.post("/api/courses", json=course_payload, headers=admin).json()
     # roster via CSV import (handicaps + quotas)
     lines = ["First Name,Last Name,GHIN #,Handicap Index,Quota"]
@@ -88,10 +88,14 @@ def test_security_isolation(client, admin, course_payload):
     # an ordinary golfer cannot see finances or edit rules
     assert client.get(f"/api/organizations/{oid}/transactions", headers=golfer).status_code == 403
     assert client.put(f"/api/organizations/{oid}/rules", headers=golfer, json={"game_fee_cents": 1}).status_code == 403
-    # the golfer creates their own league; its admin gets nothing in the first league
-    other = client.post("/api/organizations", json={"name": "Friday Group", "kind": "group", "plan": "golf_group"},
-                        headers=golfer).json()
-    assert client.get(f"/api/organizations/{other['id']}/transactions", headers=golfer).status_code == 200
+    # only the Super Administrator creates leagues: no self-service league for a golfer or a League Administrator
+    for who in (golfer, admin):
+        assert client.post("/api/organizations", json={"name": "Friday Group", "plan": "golf_group"}, headers=who).status_code == 405
+        assert client.post("/api/admin/organizations", json={"name": "Friday Group", "plan": "golf_group"}, headers=who).status_code == 403
+    assert len(client.get("/api/organizations", headers=golfer).json()) == 1
+    # the golfer runs another league; being its admin gives nothing in the first league
+    other = make_league(client, golfer, "Friday Group", "golf_group", "group")
+    assert client.get(f"/api/organizations/{other}/transactions", headers=golfer).status_code == 200
     assert client.get(f"/api/organizations/{oid}/treasurer-report", headers=golfer).status_code == 403
     # contact details hidden from ordinary golfers
     assert all(m["email"] is None for m in client.get(f"/api/organizations/{oid}/members", headers=golfer).json()
@@ -126,7 +130,7 @@ def test_handicap_maintenance_import(client, admin, course_payload):
 
 
 def test_plan_roster_limit(client, admin, course_payload):
-    org = client.post("/api/organizations", json={"name": "Tiny", "plan": "golf_group"}, headers=admin).json()
+    org = {"id": make_league(client, admin, "Tiny", "golf_group")}
     lines = ["Name,Handicap"] + [f"Player {i},10" for i in range(30)]
     r = client.post(f"/api/organizations/{org['id']}/roster/import?dry_run=false",
                     files={"file": ("r.csv", "\n".join(lines).encode())}, headers=admin)

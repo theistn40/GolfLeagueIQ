@@ -6,6 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from golfleagueiq.copy_to_supabase import copy_all
 from golfleagueiq.db import Base
+from helpers import make_league
 
 
 def engine():
@@ -13,7 +14,7 @@ def engine():
 
 
 def test_copy_everything(client, admin, course_payload, db):
-    oid = client.post("/api/organizations", headers=admin, json={"name": "Copy League", "plan": "golf_group"}).json()["id"]
+    oid = make_league(client, admin, "Copy League", "golf_group")
     for i in range(3):
         client.post(f"/api/organizations/{oid}/members", headers=admin, json={"first_name": f"P{i}", "last_name": "X", "email": f"p{i}@example.com"})
     client.post("/api/courses", headers=admin, json=course_payload)

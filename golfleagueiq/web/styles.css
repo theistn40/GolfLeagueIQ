@@ -10,7 +10,7 @@
 body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 /* golf course scene: pale behind the pages, stronger on the sign-in screen */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .7;
-  background: url(/static/course.svg?v=12) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
+  background: url(/static/course.svg?v=14) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
 body:has(#login:not([hidden]))::before { opacity: 1; background-size: max(100%, 1300px) auto, auto; }
 .topbar { display: flex; gap: .75rem; align-items: center; padding: 0 1rem; height: var(--bar); background: var(--mown), var(--green); color: #fff;
   position: sticky; top: 0; z-index: 5; }
@@ -116,6 +116,15 @@ details summary { cursor: pointer; color: var(--green); }
 .photos figcaption { padding: .5rem .7rem; display: flex; flex-direction: column; gap: .15rem; }
 .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .88); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
 .lightbox img { max-width: 96vw; max-height: 92vh; }
+/* training slides pop-up (Administration page) */
+.training-card { background: var(--tint); }
+.slides-modal { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .8); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.slides-panel { background: #fff; border-radius: 12px; padding: 1rem; width: min(1150px, 100%); max-height: 100%; overflow: auto; box-shadow: 0 10px 40px rgba(0, 0, 0, .35); }
+.slides-head { margin-bottom: .75rem; }
+.slides-stage { display: grid; grid-template-columns: auto 1fr auto; gap: .6rem; align-items: center; }
+.slides-stage img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--tint); border: 1px solid var(--line); border-radius: 6px; }
+.slides-stage > button { font-size: 1.6rem; line-height: 1; padding: .6rem .8rem; }
+@media (max-width: 640px) { .slides-stage { grid-template-columns: 1fr 1fr; } .slides-stage img { grid-column: 1 / -1; grid-row: 1; } }
 button.danger { color: var(--red); border-color: #e7b9b5; }
 button.danger:hover { background: #fbeceb; }
 #supaLogin h2 { margin: .5rem 0; } #supaLogin label { display: block; margin-bottom: .6rem; }

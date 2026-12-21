@@ -26,18 +26,8 @@ from .common import file_response, get_org, money
 router = APIRouter(prefix="/api/organizations", tags=["organizations"])
 
 
-class OrgIn(BaseModel):
-    name: str = Field(min_length=2, max_length=160)
-    kind: str = Field("league", pattern="^(league|group|association)$")
-    plan: str = "golf_association"
-    plays_for_money: bool = True
-
-
-@router.post("")
-def create_org(body: OrgIn, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
-    org = org_svc.create_organization(session, user, body.name, body.kind, body.plan, body.plays_for_money)
-    session.commit()
-    return {"id": org.id, "name": org.name}
+# Leagues are created only by the Super Administrator (POST /api/admin/organizations),
+# never self-service: each league is a paid subscription.
 
 
 @router.get("")

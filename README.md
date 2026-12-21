@@ -3,6 +3,8 @@
 Golf league, group & competition management, built from the architecture in `GolfLeagueIQ.txt`
 (Revision 2). It is a Python/FastAPI backend with a mobile-first web app (installable PWA).
 
+**How to use it:** [Administrator Guide](ADMIN_GUIDE.md) · [Player Guide](PLAYER_GUIDE.md)
+
 ## Quick start (Windows / PyCharm)
 
 ```powershell
@@ -23,6 +25,15 @@ sign-in (email and password, through your Supabase project).
 | **GolfLeagueIQ Super Administrator** | Everything in every league. *Administration* tab: create leagues, appoint/remove League Administrators, search all golfers, delete accounts without history |
 | **League Administrator** (appointed by the Super Administrator) | In their league: add, edit and remove players; assign handicaps and quotas; upload rosters; email players; set up, change and delete playing dates and recurring schedules; rules; league day |
 | Player | Own profile; sees other players' names and handicaps, but **not their email or phone** |
+
+Only the Super Administrator can create a league (*Administration* tab, `POST /api/admin/organizations`).
+There is no self-service league creation, because each league is a paid subscription.
+
+**Training slides.** The *Administration* tab (administrators only) has a **Training slides** button that opens the
+League Administrator deck in a pop-up, with a *Download PowerPoint* button. The files are in `golfleagueiq/training/`
+and are served only through `/api/admin/training`, never as public web files. After changing the deck, replace
+`league-admin-training.pptx` and export the slides again from PowerPoint (*File → Export → PNG*, all slides), saved as
+`slide01.png`, `slide02.png`, …
 
 The first Super Administrator is created on the server (never through the API):
 

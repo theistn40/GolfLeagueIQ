@@ -7,11 +7,12 @@ import pytest
 from PIL import Image
 
 from golfleagueiq.models import Golfer
+from helpers import make_league
 
 
 @pytest.fixture()
 def league(client, admin, course_payload):
-    oid = client.post("/api/organizations", headers=admin, json={"name": "Test League", "plan": "golf_group"}).json()["id"]
+    oid = make_league(client, admin, "Test League", "golf_group")
     for i in range(7):
         client.post(f"/api/organizations/{oid}/members", headers=admin, json={
             "first_name": f"P{i}", "last_name": "Layer", "email": f"p{i}@example.com", "handicap_index": i + 5.0})

@@ -318,18 +318,7 @@ async function homeView(v) {
       <div class="stat"><div class="v">${money(f.game_winnings_cents)}</div><div class="l">Game winnings</div></div>
       <div class="stat"><div class="v">${money(f.skins_winnings_cents)}</div><div class="l">Skins winnings</div></div>
     </div>
-    <p class="muted small">Private to you. Excludes greens fees, cart fees and other golf expenses.</p>
-    <h3>New league or group</h3>
-    <div class="card row"><input id="newOrg" placeholder="League or group name">
-      <select id="newPlan"><option value="golf_group">Golf Group (25)</option><option value="golf_league">Golf League (100)</option>
-      <option value="golf_association" selected>Golf Association (200)</option></select>
-      <button class="primary" id="createOrg">Create</button></div>`;
-  $("#createOrg").onclick = async () => {
-    try {
-      const o = await api("/api/organizations", { method: "POST", json: { name: $("#newOrg").value, plan: $("#newPlan").value } });
-      S.org = o.id; localStorage.setItem("gliq_org", o.id); toast("Created " + o.name); boot();
-    } catch (e) { toast(e.message, true); }
-  };
+    <p class="muted small">Private to you. Excludes greens fees, cart fees and other golf expenses.</p>`;
 }
 
 /* ---------------- roster + import/export ---------------- */
@@ -1301,7 +1290,7 @@ async function scheduleView(v) {
 async function adminView(v) {
   const orgs = await api("/api/admin/organizations");
   if (!S.me.is_superadmin) return leagueAdminView(v, orgs);
-  v.innerHTML = `<h2>GolfLeagueIQ administration</h2>
+  v.innerHTML = `<h2>GolfLeagueIQ administration</h2>${TRAINING_CARD}
     <div class="card"><h3 style="margin-top:0">Create a league or group</h3><div class="row">
       <input id="alName" placeholder="League name">
       <select id="alKind"><option value="league">League</option><option value="group">Golf group</option><option value="association">Association</option></select>
@@ -1351,6 +1340,7 @@ async function adminView(v) {
     catch (e) { toast(e.message, true); }
   }));
   bindOpen(v);
+  bindTraining(v);
   v.querySelectorAll("[data-delorg]").forEach((b) => (b.onclick = async () => {
     const name = prompt(`Delete ${b.dataset.name} permanently?\n\nThis removes its roster, schedule, ${b.dataset.size}, prize money, messages and photos. `
       + "It cannot be undone. Players keep their accounts and their other leagues.\n\nType the league's name to confirm:");
@@ -1389,7 +1379,7 @@ function bindOpen(v) {
   }));
 }
 function leagueAdminView(v, orgs) {
-  v.innerHTML = `<h2>My leagues</h2>
+  v.innerHTML = `<h2>My leagues</h2>${TRAINING_CARD}
     <p class="muted">The leagues you run. To add or remove a League Administrator, or to add or delete a league, contact the GolfLeagueIQ Super Administrator.</p>
     ${orgs.map((o) => `<div class="card"><div class="row"><b>${esc(o.name)}</b><span class="pill">${esc(o.kind)}</span>
         <span class="muted small">${o.members}/${o.max_golfers} golfers · ${o.playing_dates} playing dates</span>
@@ -1397,6 +1387,61 @@ function leagueAdminView(v, orgs) {
       <table style="margin-top:.5rem"><tr><th>League Administrators</th><th>Email</th></tr>
         ${o.administrators.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.email || "")}</td></tr>`).join("")}</table></div>`).join("")}`;
   bindOpen(v);
+  bindTraining(v);
+}
+
+/* ---- training slides for League Administrators: a pop-up on the Administration page only ---- */
+const TRAINING_CARD = `<div class="card row training-card"><div style="flex:1 1 16rem"><b>New League Administrator?</b><br>
+  <span class="muted small">Short training slides: setting up your season and running league day, with screenshots.</span></div>
+  <button class="primary" id="trainBtn">Training slides</button></div>`;
+function bindTraining(v) {
+  const b = $("#trainBtn", v);
+  if (b) b.onclick = () => busy(b, openTraining);
+}
+async function openTraining() {
+  const info = await api("/api/admin/training");
+  if (!info.slides) return toast("The training slides are not on the server", true);
+  let n = 1;
+  const urls = {};
+  const box = document.createElement("div");
+  box.className = "slides-modal";
+  box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", info.title);
+  box.innerHTML = `<div class="slides-panel">
+    <div class="row slides-head"><b>${esc(info.title)}</b><span class="muted small" id="slNum"></span>
+      <span class="row" style="margin-left:auto">${info.deck ? '<button class="small" id="slDl">Download PowerPoint</button>' : ""}
+      <button class="small" id="slClose">Close ✕</button></span></div>
+    <div class="slides-stage"><button id="slPrev" aria-label="Previous slide">‹</button>
+      <img id="slImg" alt=""><button id="slNext" aria-label="Next slide">›</button></div>
+    <p class="muted small" style="margin:.5rem 0 0">Use the arrow keys or the ‹ › buttons. Esc closes.</p></div>`;
+  document.body.append(box);
+  const img = $("#slImg", box), prev = $("#slPrev", box), next = $("#slNext", box);
+  const load = async (i) => (urls[i] ||= URL.createObjectURL(await (await api(`/api/admin/training/slides/${i}`)).blob()));
+  const show = async () => {
+    const want = n;
+    $("#slNum", box).textContent = `Slide ${n} of ${info.slides}`;
+    prev.disabled = n === 1; next.disabled = n === info.slides;
+    try {
+      const url = await load(want);
+      if (want !== n) return;  // a newer slide was asked for while this one loaded
+      img.src = url; img.alt = `Training slide ${want} of ${info.slides}`;
+      if (want < info.slides) load(want + 1).catch(() => {});  // have the next slide ready
+    } catch (e) { toast(e.message, true); }
+  };
+  const move = (d) => { const to = Math.min(info.slides, Math.max(1, n + d)); if (to !== n) { n = to; show(); } };
+  const keys = (e) => {
+    if (e.key === "ArrowRight" || e.key === "PageDown") move(1);
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") move(-1);
+    else if (e.key === "Escape") close();
+  };
+  const close = () => { document.removeEventListener("keydown", keys); box.remove(); Object.values(urls).forEach(URL.revokeObjectURL); };
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  $("#slClose", box).onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
+  if ($("#slDl", box)) $("#slDl", box).onclick = () => download("/api/admin/training/deck", "GolfLeagueIQ League Administrator Training.pptx");
+  document.addEventListener("keydown", keys);
+  next.focus();
+  await show();
 }
 
 /* ---------------- golf courses ---------------- */

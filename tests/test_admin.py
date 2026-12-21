@@ -3,6 +3,7 @@
 import pytest
 
 from golfleagueiq.models import Golfer
+from helpers import make_league
 
 
 @pytest.fixture()
@@ -113,7 +114,7 @@ def test_schedule_create_change_delete(client, superadmin, course_payload):
 
 
 def test_cannot_delete_played_date(client, admin, course_payload):
-    org = client.post("/api/organizations", json={"name": "Lg"}, headers=admin).json()
+    org = {"id": make_league(client, admin, "Lg")}
     course = client.post("/api/courses", json=course_payload, headers=admin).json()
     ev = client.post(f"/api/organizations/{org['id']}/events", headers=admin, json={
         "name": "D", "course_id": course["id"], "tee_id": course["tees"][0]["id"], "start_at": "2030-05-05T08:00:00"}).json()
@@ -123,3 +124,24 @@ def test_cannot_delete_played_date(client, admin, course_payload):
     client.post(f"/api/events/{ev['id']}/start", headers=admin)
     assert client.delete(f"/api/events/{ev['id']}", headers=admin).status_code == 409
     assert client.patch(f"/api/events/{ev['id']}", headers=admin, json={"name": "x"}).status_code == 409
+
+
+def test_training_slides_for_administrators_only(client, superadmin):
+    oid, pat = _league_with_admin(client, superadmin)
+    jo = client.post(f"/api/organizations/{oid}/members", headers=pat, json={"first_name": "Jo", "last_name": "Player"}).json()
+    player = {"X-User-Id": str(jo["golfer_id"])}
+    for who in (pat, superadmin):
+        info = client.get("/api/admin/training", headers=who).json()
+        assert info["slides"] == 16 and info["deck"] is True
+        r = client.get("/api/admin/training/slides/1", headers=who)
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+        assert client.get("/api/admin/training/slides/17", headers=who).status_code == 404
+        r = client.get("/api/admin/training/deck", headers=who)
+        assert r.status_code == 200 and r.content[:2] == b"PK" and "attachment" in r.headers["content-disposition"]
+    # players, and anyone not signed in, get nothing
+    for path in ("/api/admin/training", "/api/admin/training/slides/1", "/api/admin/training/deck"):
+        assert client.get(path, headers=player).status_code == 403
+        assert client.get(path).status_code == 401
+    # the files are not reachable as static web files either
+    assert client.get("/static/../training/slide01.png").status_code == 404
+    assert client.get("/static/training/slide01.png").status_code == 404

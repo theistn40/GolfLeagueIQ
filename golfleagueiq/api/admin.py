@@ -6,7 +6,10 @@ handicaps, roster uploads, the playing calendar and competitions.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
@@ -27,6 +30,51 @@ def superadmin(user: Golfer = Depends(current_user)) -> Golfer:
     if not user.is_superadmin:
         raise HTTPException(403, "GolfLeagueIQ Super Administrator only")
     return user
+
+
+def any_admin(user: Golfer = Depends(current_user), session: Session = Depends(get_session)) -> Golfer:
+    """The Super Administrator, or a League Administrator of at least one league. Players are refused."""
+    if user.is_superadmin:
+        return user
+    runs = any("league_admin" in (m.roles or []) and m.status != "inactive" for m in session.scalars(
+        select(OrganizationMembership).where(OrganizationMembership.golfer_id == user.id)))
+    if not runs:
+        raise HTTPException(403, "Administrators only")
+    return user
+
+
+# ---------------- League Administrator training slides ----------------
+# The slides are PNG exports of training/league-admin-training.pptx (PowerPoint: File > Export > PNG).
+# They are served through the API, never as static files, so only administrators can open them.
+
+TRAINING_DIR = Path(__file__).resolve().parent.parent / "training"
+TRAINING_DECK = TRAINING_DIR / "league-admin-training.pptx"
+
+
+def _training_slides() -> list[Path]:
+    return sorted(TRAINING_DIR.glob("slide*.png"))
+
+
+@router.get("/training")
+def training(user: Golfer = Depends(any_admin)):
+    return {"title": "GolfLeagueIQ for League Administrators", "slides": len(_training_slides()),
+            "deck": TRAINING_DECK.is_file()}
+
+
+@router.get("/training/slides/{number}")
+def training_slide(number: int, user: Golfer = Depends(any_admin)):
+    slides = _training_slides()
+    if not 1 <= number <= len(slides):
+        raise HTTPException(404, "No such slide")
+    return FileResponse(slides[number - 1], media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/training/deck")
+def training_deck(user: Golfer = Depends(any_admin)):
+    if not TRAINING_DECK.is_file():
+        raise HTTPException(404, "The training deck is not on the server")
+    return FileResponse(TRAINING_DECK, filename="GolfLeagueIQ League Administrator Training.pptx",
+                        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation")
 
 
 def _admin_dict(m: OrganizationMembership) -> dict:
