@@ -148,15 +148,12 @@ def holes_for(event: Event) -> list[HoleInfo]:
     return [HoleInfo(h.number, h.par, h.stroke_index, yard.get(str(h.number))) for h in event.course.holes]
 
 
-def lock_event(session: Session, event: Event, actor: Golfer) -> dict:
-    """Freeze handicaps, quotas and divisions for the day of play."""
-    _require_status(event, "scheduled", "registration_open", "locked")
+def _freeze(session: Session, event: Event, regs: list[EventRegistration]) -> None:
+    """Fix the day-of-play handicap, quota and division of these confirmed players."""
     s = event.settings
     qcfg = QuotaConfig.from_dict(s.get("quota"))
     tee = event.tee
-    for reg in event.registrations:
-        if reg.status != "confirmed":
-            continue
+    for reg in regs:
         m = session.scalar(select(OrganizationMembership).where(
             OrganizationMembership.organization_id == event.organization_id,
             OrganizationMembership.golfer_id == reg.golfer_id))
@@ -176,11 +173,16 @@ def lock_event(session: Session, event: Event, actor: Golfer) -> dict:
     basis = s.get("division_basis", "handicap")
     ranges = [div_engine.DivisionRange(**d) for d in s.get("divisions", [])]
     if ranges and basis in ("handicap", "quota"):
-        confirmed = [r for r in event.registrations if r.status == "confirmed"]
-        vals = {r.golfer_id: (r.handicap_index if basis == "handicap" else r.quota) for r in confirmed}
+        vals = {r.golfer_id: (r.handicap_index if basis == "handicap" else r.quota) for r in regs}
         assigned = div_engine.assign_by_ranges(vals, ranges)
-        for r in confirmed:
+        for r in regs:
             r.division = assigned.get(r.golfer_id)
+
+
+def lock_event(session: Session, event: Event, actor: Golfer) -> dict:
+    """Freeze handicaps, quotas and divisions for the day of play."""
+    _require_status(event, "scheduled", "registration_open", "locked")
+    _freeze(session, event, [r for r in event.registrations if r.status == "confirmed"])
     event.status = "locked"
     audit(session, event.organization_id, actor, "lock", "event", event.id)
     return {"locked": sum(1 for r in event.registrations if r.status == "confirmed")}
@@ -223,6 +225,45 @@ def generate_pairings(session: Session, event: Event, mode: str, seed: int | Non
         session.add(p)
         out.append(p)
     return out
+
+
+def add_late_players(session: Session, event: Event, regs: list[EventRegistration], group_size: int = 4) -> None:
+    """Players an administrator signs up after the field was locked: freeze their handicap, quota and
+    division like everyone else's, and put them in a group (the smallest, or a new one at the end)."""
+    regs = [r for r in regs if r.status == "confirmed"]
+    if not regs:
+        return
+    _freeze(session, event, regs)
+    groups = pairings_for(session, event.id)
+    if not groups:
+        return  # pairings not made yet: they are included when the administrator generates them
+    for reg in regs:
+        if any(reg.golfer_id in p.golfer_ids for p in groups):
+            continue
+        small = min(groups, key=lambda p: (len(p.golfer_ids), p.group_number))
+        if len(small.golfer_ids) < group_size or (event.start_type == "shotgun" and len(small.golfer_ids) < 5):
+            small.golfer_ids = [*small.golfer_ids, reg.golfer_id]
+            small.scorekeeper_id = small.scorekeeper_id or reg.golfer_id
+            continue
+        last = max(groups, key=lambda p: p.group_number)
+        tee_time = last.tee_time + timedelta(minutes=event.tee_interval_minutes) if (
+            last.tee_time and event.start_type != "shotgun") else last.tee_time
+        p = Pairing(event_id=event.id, group_number=last.group_number + 1, tee_time=tee_time,
+                    starting_hole=last.starting_hole, starting_label=last.starting_label,
+                    golfer_ids=[reg.golfer_id], scorekeeper_id=reg.golfer_id)
+        session.add(p)
+        groups.append(p)
+
+
+def remove_from_groups(session: Session, event: Event, golfer_id: int) -> None:
+    """A player withdrawn after locking leaves their group; an empty group is removed."""
+    for p in pairings_for(session, event.id):
+        if golfer_id in p.golfer_ids:
+            p.golfer_ids = [g for g in p.golfer_ids if g != golfer_id]
+            if not p.golfer_ids:
+                session.delete(p)
+            elif p.scorekeeper_id == golfer_id:
+                p.scorekeeper_id = p.golfer_ids[0]
 
 
 def pairings_for(session: Session, event_id: int) -> list[Pairing]:

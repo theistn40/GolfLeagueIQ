@@ -177,7 +177,7 @@ Pick the date in the box at the top. The bar shows where you are:
 | Step | What you do |
 |---|---|
 | **1. Registration** | Players sign up themselves on the **Sign Up** tab until 12 noon the day before. You can press **Register all active members** to add everyone. |
-| **2. Lock** | Press **Lock handicaps, quotas & divisions**. Each golfer's index, course and playing handicap, quota and division is frozen for the day. Player sign-up closes. |
+| **2. Lock** | Press **Lock handicaps, quotas & divisions**. Each golfer's index, course and playing handicap, quota and division is frozen for the day. Player sign-up closes, but you can still add or remove players on the **Sign Up** page until play starts. |
 | **Flights** (optional) | Enter a number and press **Equal flights** to split the field into equal-size flights. |
 | **Pairings** | Choose **Random**, **Balanced (A/B/C/D)** or **Similar ability** and press **Generate pairings**. Groups and tee times (or shotgun holes) appear below. Press again to re-draw. |
 | **3. Start** | Press **Start live play**. Scoring opens on the **Live Scoring** tab and on the groups' phones. |
@@ -244,7 +244,7 @@ league, or to add or remove a League Administrator, they contact the Super Admin
 | A player didn't get the invitation | Check their email on the Roster tab, then press **Invite**. Ask them to check spam. |
 | "That email link has expired" | Press **Invite** again, or have them use **Forgot password?** |
 | A player says they can't sign in | They must use the email address that is on the roster. An address on no roster gets no access. |
-| A player can't sign up | Sign-up closes at 12 noon the day before, or when you lock the date. Until you lock, you can still add them with **Register all active members**. After locking there is no button yet for adding one player. |
+| A player can't sign up | Sign-up closes at 12 noon the day before, or when you lock the date. You can still sign them up yourself at any time until play starts: on the **Sign Up** page, choose them under *Administrator* and press **Sign up player**. After locking they get a handicap and quota and join a group. |
 | A phone shows "waiting to send" | The scores are safe on the phone. They are sent when it has a connection, and tapping the badge sends them now. |
 | "Scoring has not opened yet" on a phone | Press **Start live play** on League Day. |
 | Points or statistics haven't updated | They count only **closed** dates. Finish Approve and Close on League Day. |

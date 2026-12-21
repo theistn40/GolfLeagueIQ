@@ -10,7 +10,7 @@
 body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 /* golf course scene: pale behind the pages, stronger on the sign-in screen */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .7;
-  background: url(/static/course.svg?v=14) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
+  background: url(/static/course.svg?v=15) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
 body:has(#login:not([hidden]))::before { opacity: 1; background-size: max(100%, 1300px) auto, auto; }
 .topbar { display: flex; gap: .75rem; align-items: center; padding: 0 1rem; height: var(--bar); background: var(--mown), var(--green); color: #fff;
   position: sticky; top: 0; z-index: 5; }
@@ -116,6 +116,8 @@ details summary { cursor: pointer; color: var(--green); }
 .photos figcaption { padding: .5rem .7rem; display: flex; flex-direction: column; gap: .15rem; }
 .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .88); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
 .lightbox img { max-width: 96vw; max-height: 92vh; }
+.admin-signup { margin-top: .75rem; padding: .75rem; background: var(--tint); border-radius: 8px; }
+.admin-signup table { background: #fff; }
 /* training slides pop-up (Administration page) */
 .training-card { background: var(--tint); }
 .slides-modal { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .8); display: flex; align-items: center; justify-content: center; padding: 1rem; }

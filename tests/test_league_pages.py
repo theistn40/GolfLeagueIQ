@@ -91,6 +91,50 @@ def test_sign_up_closes_at_noon_the_day_before(client, admin, league):
     assert (deadline.hour, deadline.minute) == (12, 0)
 
 
+def test_administrators_sign_up_roster_players_after_sign_up_closes(client, admin, league, db):
+    oid, players = league["oid"], league["players"]
+    player = as_user(players[0])
+    soon = new_event(client, admin, league, (datetime.now() + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:00"))
+    # the Sign Up page gives administrators the roster and the field; players get neither
+    page = client.get(f"/api/organizations/{oid}/signup", headers=player).json()
+    assert page["admin"] is False and "roster" not in page and "entries" not in page["dates"][0]
+    page = client.get(f"/api/organizations/{oid}/signup", headers=admin).json()
+    assert page["admin"] is True and len(page["roster"]) == 8 and page["dates"][0]["open"] is False
+    # a player cannot sign up someone else
+    assert client.post(f"/api/events/{soon}/registrations", headers=player, json={"golfer_ids": [players[1]]}).status_code == 403
+    # sign-up is closed, but the administrator signs up four players, locks and makes pairings: one group of four
+    assert client.post(f"/api/events/{soon}/registrations", headers=admin, json={"golfer_ids": players[:4]}).status_code == 200
+    assert client.post(f"/api/events/{soon}/lock", headers=admin).status_code == 200
+    assert client.post(f"/api/events/{soon}/pairings", headers=admin, json={"mode": "random", "seed": 1}).status_code == 200
+    # after locking, a late player gets a handicap and quota and a new group with the next tee time
+    r = client.post(f"/api/events/{soon}/registrations", headers=admin, json={"golfer_ids": [players[4]]})
+    assert r.status_code == 200 and r.json()[0]["status"] == "confirmed"
+    d = client.get(f"/api/events/{soon}", headers=admin).json()
+    late = next(x for x in d["registrations"] if x["golfer_id"] == players[4])
+    assert late["playing_handicap"] is not None and late["quota"] is not None and d["status"] == "locked"
+    groups = sorted(d["pairings"], key=lambda p: p["group"])
+    assert [len(p["golfer_ids"]) for p in groups] == [4, 1] and groups[1]["golfer_ids"] == [players[4]]
+    # the next late player fills the smallest group
+    client.post(f"/api/events/{soon}/registrations", headers=admin, json={"golfer_ids": [players[5]]})
+    groups = sorted(client.get(f"/api/events/{soon}", headers=admin).json()["pairings"], key=lambda p: p["group"])
+    assert groups[1]["golfer_ids"] == [players[4], players[5]]
+    # the Super Administrator can too, without being a member of the league
+    s = db()
+    boss = Golfer(first_name="Super", last_name="Admin", email="boss@example.com", is_superadmin=True)
+    s.add(boss)
+    s.commit()
+    assert client.post(f"/api/events/{soon}/registrations", headers=as_user(boss.id), json={"golfer_ids": [players[6]]}).status_code == 200
+    # removing a player after locking takes them out of their group
+    assert client.delete(f"/api/events/{soon}/registrations/{players[4]}", headers=admin).status_code == 200
+    d = client.get(f"/api/events/{soon}", headers=admin).json()
+    grouped = [g for p in d["pairings"] for g in p["golfer_ids"]]
+    assert players[4] not in grouped and players[6] in grouped and len(grouped) == 6
+    # once play starts the field is fixed
+    assert client.post(f"/api/events/{soon}/start", headers=admin).status_code == 200
+    assert client.post(f"/api/events/{soon}/registrations", headers=admin, json={"golfer_ids": [players[4]]}).status_code == 409
+    assert client.delete(f"/api/events/{soon}/registrations/{players[5]}", headers=admin).status_code == 409
+
+
 @pytest.mark.parametrize("locked", [False, True])
 def test_substitute_takes_the_spot(client, admin, league, locked):
     oid, (a, b, sub_id) = league["oid"], league["players"][:3]

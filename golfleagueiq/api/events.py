@@ -172,11 +172,15 @@ class RegisterIn(BaseModel):
 def register(event_id: int, body: RegisterIn, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     e = get_event(session, user, event_id, "register")
     ids = body.golfer_ids or [user.id]
+    # League and Super Administrators sign players up at any time until play starts, even after sign-up closes
     if ids != [user.id]:
         require(session, user, e.organization_id, "manage_events")
     elif not has_capability(session, user, e.organization_id, "manage_events"):
         league_day.check_signup_open(e)
     regs = league_day.register(session, e, ids, body.in_game, body.in_skins)
+    if e.status == "locked":
+        session.flush()
+        league_day.add_late_players(session, e, regs)
     session.commit()
     return [{"golfer_id": r.golfer_id, "status": r.status} for r in regs]
 
@@ -188,7 +192,11 @@ def withdraw(event_id: int, golfer_id: int, user: Golfer = Depends(current_user)
         require(session, user, e.organization_id, "manage_events")
     elif not has_capability(session, user, e.organization_id, "manage_events"):
         league_day.check_signup_open(e)
+    if e.status not in ("scheduled", "registration_open", "locked"):
+        raise HTTPException(409, "Play has started: the field can no longer change")
     league_day.withdraw(session, e, golfer_id)
+    if e.status == "locked":
+        league_day.remove_from_groups(session, e, golfer_id)
     session.commit()
     return {"ok": True}
 

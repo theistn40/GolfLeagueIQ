@@ -111,6 +111,7 @@ def event_scores(event_id: int, user: Golfer = Depends(current_user), session: S
 def signup_dates(org_id: int, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     """Next week's playing dates. Sign-up closes at 12 noon the day before play."""
     get_org(session, user, org_id)
+    admin = has_capability(session, user, org_id, "manage_events")
     now = datetime.now()
     upcoming = list(session.scalars(select(Event).where(Event.organization_id == org_id, Event.status.in_(UPCOMING),
                                                         Event.start_at >= now).order_by(Event.start_at)))
@@ -120,10 +121,19 @@ def signup_dates(org_id: int, user: Golfer = Depends(current_user), session: Ses
         regs = sorted((r for r in e.registrations if r.status in ("confirmed", "waitlist")), key=lambda r: (r.golfer.last_name, r.golfer.first_name))
         mine = next((r.status for r in e.registrations if r.golfer_id == user.id), None)
         deadline = league_day.signup_deadline(e)
-        out.append({**_event_dict(e), "deadline": deadline, "open": now < deadline and e.status != "locked", "mine": mine,
-                    "max_players": e.max_players, "players": [r.golfer.full_name for r in regs if r.status == "confirmed"],
-                    "waitlist": [r.golfer.full_name for r in regs if r.status == "waitlist"]})
-    return {"dates": out, "later": len(upcoming) - len(shown)}
+        row = {**_event_dict(e), "deadline": deadline, "open": now < deadline and e.status != "locked", "mine": mine,
+               "max_players": e.max_players, "players": [r.golfer.full_name for r in regs if r.status == "confirmed"],
+               "waitlist": [r.golfer.full_name for r in regs if r.status == "waitlist"]}
+        if admin:  # administrators sign players up and remove them at any time until play starts
+            row["entries"] = [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "status": r.status} for r in regs]
+        out.append(row)
+    result = {"dates": out, "later": len(upcoming) - len(shown), "admin": admin}
+    if admin:
+        members = session.scalars(select(OrganizationMembership).join(Golfer).where(
+            OrganizationMembership.organization_id == org_id, OrganizationMembership.status != "inactive")
+            .order_by(Golfer.last_name, Golfer.first_name))
+        result["roster"] = [{"golfer_id": m.golfer_id, "name": m.golfer.full_name, "substitute": m.status == "guest"} for m in members]
+    return result
 
 
 # ---------------- substitutes ----------------

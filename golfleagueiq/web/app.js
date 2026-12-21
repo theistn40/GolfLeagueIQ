@@ -902,10 +902,24 @@ async function signupView(v) {
   if (!S.org) return noLeague(v);
   const d = await api(`/api/organizations/${S.org}/signup`);
   const closes = (t) => new Date(t).toLocaleString([], { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const can = (e) => e.open || d.admin;  // administrators can sign up and cancel even after sign-up closes
   const action = (e) => {
-    if (e.mine === "confirmed") return `<span class="pill ok">You're playing</span>${e.open ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
-    if (e.mine === "waitlist") return `<span class="pill">On the waiting list</span>${e.open ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
-    return e.open ? `<button class="primary" data-join="${e.id}">Sign up</button>` : "";
+    if (e.mine === "confirmed") return `<span class="pill ok">You're playing</span>${can(e) ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
+    if (e.mine === "waitlist") return `<span class="pill">On the waiting list</span>${can(e) ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
+    return can(e) ? `<button class="primary" data-join="${e.id}">Sign up</button>` : "";
+  };
+  const adminBox = (e) => {
+    const inField = new Set(e.entries.map((x) => x.golfer_id));
+    const free = d.roster.filter((m) => !inField.has(m.golfer_id));
+    return `<div class="admin-signup"><b>Administrator</b> <span class="muted small">Sign up any roster player at any time until play starts,
+        even after sign-up closes${e.status === "locked" ? ". The field is locked: a player you add gets a handicap and quota and joins a group" : ""}.</span>
+      <div class="row" style="margin:.5rem 0"><select data-pick="${e.id}" aria-label="Player to sign up"><option value="">Choose a roster player…</option>
+        ${free.map((m) => `<option value="${m.golfer_id}">${esc(m.name)}${m.substitute ? " (substitute)" : ""}</option>`).join("")}</select>
+        <button class="primary small" data-add="${e.id}">Sign up player</button></div>
+      ${e.entries.length ? `<table class="small"><tr><th>Signed up</th><th></th><th></th></tr>${e.entries.map((x) => `<tr><td>${esc(x.name)}</td>
+        <td>${x.status === "waitlist" ? '<span class="pill">Waiting list</span>' : ""}</td>
+        <td class="num"><button class="small danger" data-remove="${e.id}" data-gid="${x.golfer_id}" data-name="${esc(x.name)}">Remove</button></td></tr>`).join("")}</table>`
+        : '<p class="muted small">Nobody signed up yet.</p>'}</div>`;
   };
   v.innerHTML = `<h2>Sign up for next week</h2>
     <p class="muted">Sign-up closes at 12 noon the day before play. After that, if you can't play, ask for a substitute on the Substitutes page.</p>
@@ -913,10 +927,21 @@ async function signupView(v) {
       <div class="row"><div><b>${esc(e.name)}</b><br>${esc(when(e.start_at))} · ${esc(e.course)} · ${esc(e.tee)} tees</div>
         <div class="row" style="margin-left:auto">${action(e)}</div></div>
       <p class="small ${e.open ? "" : "neg"}">${e.open ? `Sign-up closes ${esc(closes(e.deadline))}` : `Sign-up closed ${esc(closes(e.deadline))}`}</p>
-      <details><summary>${e.players.length}${e.max_players ? ` of ${e.max_players}` : ""} signed up${e.waitlist.length ? ` · ${e.waitlist.length} waiting` : ""}</summary>
-        <p class="small">${e.players.map(esc).join(", ") || "Nobody yet"}${e.waitlist.length ? `<br><b>Waiting list:</b> ${e.waitlist.map(esc).join(", ")}` : ""}</p></details>
+      ${d.admin ? adminBox(e) : `<details><summary>${e.players.length}${e.max_players ? ` of ${e.max_players}` : ""} signed up${e.waitlist.length ? ` · ${e.waitlist.length} waiting` : ""}</summary>
+        <p class="small">${e.players.map(esc).join(", ") || "Nobody yet"}${e.waitlist.length ? `<br><b>Waiting list:</b> ${e.waitlist.map(esc).join(", ")}` : ""}</p></details>`}
     </div>`).join("") || '<div class="card muted">No playing dates in the coming week.</div>'}
     ${d.later ? `<p class="muted small">${d.later} later date(s) are on the Schedule page.</p>` : ""}`;
+  v.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => {
+    const sel = v.querySelector(`[data-pick="${b.dataset.add}"]`);
+    if (!sel.value) return toast("Choose a player first", true);
+    const name = sel.options[sel.selectedIndex].text;
+    busy(b, async () => {
+      const [r] = await api(`/api/events/${b.dataset.add}/registrations`, { method: "POST", json: { golfer_ids: [Number(sel.value)] } });
+      toast(r.status === "waitlist" ? `The field is full: ${name} is on the waiting list` : `${name} is signed up`); go("signup");
+    });
+  }));
+  v.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = () => confirm(`Remove ${b.dataset.name} from this date?`) && busy(b, async () => {
+    await api(`/api/events/${b.dataset.remove}/registrations/${b.dataset.gid}`, { method: "DELETE" }); toast(`${b.dataset.name} removed`); go("signup"); })));
   v.querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => busy(b, async () => {
     const [r] = await api(`/api/events/${b.dataset.join}/registrations`, { method: "POST", json: {} });
     toast(r.status === "waitlist" ? "The field is full: you're on the waiting list" : "You're signed up"); go("signup"); })));
