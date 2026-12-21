@@ -500,6 +500,13 @@ async function dayView(v) {
     const names = Object.fromEntries(ev.registrations.map((r) => [r.golfer_id, r.name]));
     const confirmed = ev.registrations.filter((r) => r.status === "confirmed");
     const s = ev.settings;
+    const shotgun = ev.start_type === "shotgun";
+    const holeEdit = admin && shotgun && ["locked", "live"].includes(ev.status);
+    const startCell = (p) => holeEdit
+      ? `<select data-hole="${p.group}" aria-label="Starting hole for group ${p.group}">${Array.from({ length: ev.holes }, (_, i) =>
+          `<option value="${i + 1}" ${i + 1 === p.starting_hole ? "selected" : ""}>Hole ${i + 1}</option>`).join("")}</select>
+          ${p.label !== String(p.starting_hole) ? `<span class="pill">${esc(p.label)}</span>` : ""}`
+      : p.tee_time && !shotgun ? esc(new Date(p.tee_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) : "Hole " + esc(p.label);
     body = `
       <div class="steps">${STEPS.map((st, i) => `<span class="${i < idx ? "done" : i === idx ? "now" : ""}">${i + 1}. ${STEP_LABEL[st]}</span>`).join("")}</div>
       <div class="card">
@@ -511,6 +518,9 @@ async function dayView(v) {
         ${admin ? `<div class="row">
           ${["registration_open", "scheduled"].includes(ev.status) ? `<button id="regAll">Register all active members</button>` : ""}
           ${["registration_open", "scheduled", "locked"].includes(ev.status) ? `<button class="primary" id="lockBtn">Lock handicaps, quotas & divisions</button>` : ""}
+          ${["registration_open", "scheduled", "locked", "live"].includes(ev.status) ? `<label class="small row" style="gap:.3rem;flex-wrap:nowrap">Start
+            <select id="startType" aria-label="How groups start"><option value="tee_times">Tee times</option>
+            <option value="shotgun" ${shotgun ? "selected" : ""}>Shotgun</option></select></label>` : ""}
           ${ev.status === "locked" ? `<select id="pairMode"><option value="random">Random</option><option value="balanced">Balanced (A/B/C/D)</option>
             <option value="similar">Similar ability</option></select><button id="pairBtn">Generate pairings</button>
             <input id="flightN" type="number" min="1" max="8" value="4" size="2"><button id="flightBtn">Equal flights</button>
@@ -530,8 +540,11 @@ async function dayView(v) {
         ${["registrations", "pairings", "results", "skins", "payouts"].map((k) => `<div class="row" style="margin-bottom:.4rem">
           <span style="min-width:7.5rem">${k[0].toUpperCase() + k.slice(1)}</span>${fmtButtons(`/api/events/${ev.id}/reports/${k}`, `${ev.name}-${k}`)}</div>`).join("")}
       </div>
-      ${ev.pairings.length ? `<h3>Pairings & tee times</h3><div class="card scroll"><table><tr><th>Group</th><th>Start</th><th>Players</th></tr>
-        ${ev.pairings.map((p) => `<tr><td>${p.group}</td><td>${p.tee_time && ev.start_type !== "shotgun" ? esc(new Date(p.tee_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) : "Hole " + esc(p.label)}</td>
+      ${ev.pairings.length ? `<h3>Pairings & ${shotgun ? "starting holes" : "tee times"}</h3><div class="card scroll">
+        ${holeEdit ? `<p class="small muted" style="margin-top:0">Shotgun start at ${esc(when(ev.start_at))}: choose each group's starting hole.
+          Groups on the same hole become A and B. Live Scoring opens each group on its hole.</p>` : ""}
+        <table><tr><th>Group</th><th>${shotgun ? "Starting hole" : "Start"}</th><th>Players</th></tr>
+        ${ev.pairings.map((p) => `<tr><td>${p.group}</td><td class="nm">${startCell(p)}</td>
           <td>${p.golfer_ids.map((g) => esc(names[g] || g)).join(", ")}</td></tr>`).join("")}</table></div>` : ""}
       <h3>Field <span class="pill">${confirmed.length} confirmed</span></h3>
       <div class="card scroll"><table><tr><th>Golfer</th><th>Status</th><th>Tees</th><th class="num">Index</th><th class="num">Course</th><th class="num">Playing</th><th class="num">Quota</th><th>Division</th><th>Game</th><th>Skins</th></tr>
@@ -558,6 +571,22 @@ async function dayView(v) {
   act("approveBtn", async () => { await api(`/api/events/${ev.id}/approve`, { method: "POST" }); go("day"); });
   act("closeBtn", async () => { const r = await api(`/api/events/${ev.id}/close`, { method: "POST" }); toast(`Closed · ${r.quota_changes.length} quota changes`); go("day"); });
   if ($("#qrBtn")) $("#qrBtn").onclick = (e) => busy(e.currentTarget, () => showCodes(ev, false));
+  if ($("#startType")) $("#startType").onchange = async (e) => {
+    e.target.disabled = true;
+    try {
+      await api(`/api/events/${ev.id}/start-type`, { method: "PUT", json: { start_type: e.target.value } });
+      toast(e.target.value === "shotgun" ? "Shotgun start: choose each group's starting hole" : "Tee times: every group starts on hole 1");
+    } catch (err) { toast(err.message, true); }
+    go("day");
+  };
+  v.querySelectorAll("[data-hole]").forEach((sel) => (sel.onchange = async () => {
+    sel.disabled = true;
+    try {
+      await api(`/api/events/${ev.id}/pairings/${sel.dataset.hole}/start`, { method: "PUT", json: { hole: Number(sel.value) } });
+      toast(`Group ${sel.dataset.hole} starts on hole ${sel.value}`);
+    } catch (err) { toast(err.message, true); }
+    go("day");
+  }));
   act("calcBtn", async () => {
     const r = await api(`/api/events/${ev.id}/calculate`, { method: "POST" });
     const rec = r.reconciliation;
@@ -739,15 +768,18 @@ async function scoreView(v, background = false) {
   const drawn = JSON.stringify([data, S.hole, offlineNow(), pending.length]);
   if (background && drawn === S.drawn) return;  // nothing new: leave the screen alone
   S.drawn = drawn; S.dirty = false;
-  if (S.scoreStartFor !== `${S.event}-${data.group}`) {  // first open: the group's next unscored hole, from its starting hole
-    const count = data.cards[0].holes.length, start = parseInt(data.label, 10) || 1;
+  const startKey = `${S.event}-${data.group}-${data.starting_hole}`;
+  if (S.scoreStartFor !== startKey) {  // first open (or a new starting hole): the group's next unscored hole, from its starting hole
+    const count = data.cards[0].holes.length, start = data.starting_hole || parseInt(data.label, 10) || 1;
     S.hole = Array.from({ length: count }, (_, i) => ((start - 1 + i) % count) + 1).find((x) => data.cards.some((c) => c.holes[x - 1].gross == null)) || start;
-    S.scoreStartFor = `${S.event}-${data.group}`;
+    S.scoreStartFor = startKey;
   }
   const groupSel = isAdmin() ? `<select id="grpSel">${(data.all_groups || []).map((g) =>
     `<option value="${g}" ${g === data.group ? "selected" : ""}>Group ${g}</option>`).join("")}</select>` : "";
   const n = data.cards[0].holes.length;
   const h = data.cards[0].holes[S.hole - 1];
+  const first = data.starting_hole || 1;  // count holes from where the group started: a shotgun group on 10 plays 10 as its 1st
+  const nth = ((S.hole - first + n) % n) + 1;
   const scorer = PLAY && data.cards.find((c) => c.golfer_id === S.scorer);
   // golfers may play different tees: one yardage in the header only if the whole group shares it
   const yards = [...new Set(data.cards.map((c) => c.holes[S.hole - 1].yardage))];
@@ -762,7 +794,7 @@ async function scoreView(v, background = false) {
     ${offlineNow() ? '<div class="notice" id="offlineNote"><b>No connection.</b> Keep scoring. Scores are saved on this device and sent when reception returns.</div>' : ""}
     <div class="hole-head"><button id="prevH" aria-label="Previous hole">‹</button>
       <div style="text-align:center"><div class="big">Hole ${h.hole}</div><div>Par ${h.par}${mixed ? "" : ` · ${yards[0] ?? "—"} yds`} · SI ${h.stroke_index}</div>
-      <div class="small">Group ${data.group} · ${S.hole}/${n}</div></div>
+      <div class="small">Group ${data.group}${data.shotgun ? ` · Shotgun start: hole ${esc(data.label)}` : ""} · ${nth}/${n}</div></div>
       <button id="nextH" aria-label="Next hole">›</button></div>
     ${data.cards.map((c) => { const ch = c.holes[S.hole - 1]; const val = ch.gross ?? ch.par; const isPending = pending.some((p) => p.golfer_id === c.golfer_id && p.hole === ch.hole);
       return `<div class="player"><div><div class="name">${esc(c.name)}</div><div class="muted small">${teeLine(c)}${mixed && ch.yardage ? ` · ${ch.yardage} yds` : ""} · ${c.division ? `${esc(c.division)} · ` : ""}Hcp ${c.playing_handicap ?? 0} · Quota ${c.quota ?? "—"}</div></div>
@@ -842,7 +874,15 @@ async function boardView(v) {
     if (S.view !== "board") return;
     const names = {};
     b.competitions.forEach((c) => c.divisions.forEach((d) => d.rows.forEach((r) => (names[r.golfer_id] = r.name))));
+    const startOf = (r) => (r.group == null ? "—" : `${r.group} · ${b.start_type !== "shotgun" && r.tee_time
+      ? new Date(r.tee_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : `hole ${esc(r.label)}`}`);
     v.innerHTML = `<h2>Live leaderboards</h2><div class="row" style="margin-bottom:1rem">${html}<span class="muted small">Auto-refresh every 15 s · ${esc(b.status)}</span></div>
+      ${b.field?.length ? `<h3>Playing today <span class="pill">${plural(b.field.length, "player")}</span></h3>
+        <div class="card scroll"><table><tr><th>Golfer</th><th class="hide-sm">Group</th><th class="num">Thru</th><th class="num">Gross</th><th class="num">To par</th></tr>
+        ${b.field.map((r) => `<tr><td class="nm">${esc(r.name)}</td><td class="hide-sm nm">${startOf(r)}</td>
+          <td class="num">${r.complete ? "F" : r.thru || "—"}</td><td class="num">${r.gross ?? "—"}</td>
+          <td class="num"><b>${r.to_par == null ? "—" : toParText(r.to_par)}</b></td></tr>`).join("")}</table>
+        <p class="muted small">Gross score against par for the holes played so far. Players who have not started are listed last.</p></div>` : ""}
       ${b.competitions.map((c) => `<h3>${esc(c.label)}</h3>${c.divisions.map((d) => `<div class="card scroll">
         <b>${esc(d.division || "Entire field")}</b><table><tr><th>Pos</th><th>Golfer</th>${c.type === "dogfight" ? '<th class="num">Quota</th><th class="num">Earned</th>' : ""}<th class="num">Result</th><th class="num">Thru</th></tr>
         ${d.rows.map((r) => `<tr><td>${r.tied ? "T" : ""}${r.position}</td><td>${esc(r.name)}</td>
@@ -960,8 +1000,10 @@ async function signupView(v) {
       <div class="row"><div><b>${esc(e.name)}</b><br>${esc(when(e.start_at))} · ${esc(e.course)} · ${esc(e.tee)} tees</div>
         <div class="row" style="margin-left:auto">${myTee(e)}${action(e)}</div></div>
       <p class="small ${e.open ? "" : "neg"}">${e.open ? `Sign-up closes ${esc(closes(e.deadline))}` : `Sign-up closed ${esc(closes(e.deadline))}`}</p>
-      ${d.admin ? adminBox(e) : `<details><summary>${e.players.length}${e.max_players ? ` of ${e.max_players}` : ""} signed up${e.waitlist.length ? ` · ${e.waitlist.length} waiting` : ""}</summary>
-        <p class="small">${e.players.map(esc).join(", ") || "Nobody yet"}${e.waitlist.length ? `<br><b>Waiting list:</b> ${e.waitlist.map(esc).join(", ")}` : ""}</p></details>`}
+      <div class="row" style="margin-bottom:.5rem"><button class="small" data-field="${e.id}">Players & groups</button>
+        <span class="muted small">${e.players.length}${e.max_players ? ` of ${e.max_players}` : ""} signed up${e.waitlist.length ? ` · ${e.waitlist.length} waiting` : ""}${
+        e.my_group ? ` · you're in a group of ${e.field.filter((x) => x.group === e.my_group).length}` : ""}</span></div>
+      ${d.admin ? adminBox(e) : ""}
     </div>`).join("") || '<div class="card muted">No playing dates in the coming week.</div>'}
     ${d.later ? `<p class="muted small">${d.later} later date(s) are on the Schedule page.</p>` : ""}`;
   v.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => {
@@ -995,6 +1037,66 @@ async function signupView(v) {
     toast(r.status === "waitlist" ? "The field is full: you're on the waiting list" : "You're signed up"); go("signup"); })));
   v.querySelectorAll("[data-leave]").forEach((b) => (b.onclick = () => confirm("Cancel your sign-up for this date?") && busy(b, async () => {
     await api(`/api/events/${b.dataset.leave}/registrations/${S.me.id}`, { method: "DELETE" }); toast("Sign-up cancelled"); go("signup"); })));
+  v.querySelectorAll("[data-field]").forEach((b) => (b.onclick = () => openField(Number(b.dataset.field), d)));
+}
+
+/* Sign Up pop-up: who is signed up and who plays together; a signed-up player picks up to 3 others to play with */
+async function openField(eventId, data) {
+  const e = data.dates.find((x) => x.id === eventId);
+  if (!e) return go("signup");
+  const startText = (p) => (e.start_type !== "shotgun" && p.tee_time
+    ? new Date(p.tee_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : `Hole ${p.label}`);
+  const groups = {};
+  e.field.forEach((x) => { if (x.group) (groups[x.group] ||= []).push(x); });
+  const loners = e.field.filter((x) => !x.group);
+  const mine = new Set(e.my_group ? (groups[e.my_group] || []).map((x) => x.golfer_id) : []);
+  const pickable = e.field.filter((x) => x.golfer_id !== S.me.id && (!x.group || x.group === e.my_group));
+  const list = (xs) => xs.map((x) => `<li>${esc(x.name || x)}${x.golfer_id === S.me.id ? ' <span class="pill ok">you</span>' : ""}</li>`).join("");
+  const box = document.createElement("div");
+  box.className = "slides-modal";
+  box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", "Players and groups");
+  box.innerHTML = `<div class="slides-panel field-panel">
+    <div class="row slides-head"><div><b>${esc(e.name)}</b><br><span class="muted small">${esc(when(e.start_at))} · ${esc(e.course)}</span></div>
+      <button class="small" id="fdClose" style="margin-left:auto">Close ✕</button></div>
+    ${e.pairings.length ? `<h3>Pairings</h3><div class="field-groups">${e.pairings.map((p) => `<div class="field-group"><b>Group ${p.group}</b>
+        <span class="muted small">${esc(startText(p))}</span><ul>${list(p.names)}</ul></div>`).join("")}</div>`
+      : `<h3>Playing together <span class="pill">${Object.keys(groups).length} group${Object.keys(groups).length === 1 ? "" : "s"}</span></h3>
+        ${Object.keys(groups).length ? `<div class="field-groups">${Object.values(groups).map((g, i) => `<div class="field-group">
+          <b>Group ${i + 1}</b><span class="muted small">${g.length} player${g.length === 1 ? "" : "s"}</span><ul>${list(g)}</ul></div>`).join("")}</div>
+          <p class="muted small">The administrator keeps each group together when making the pairings.</p>` : '<p class="muted small">No groups yet.</p>'}
+        <h3>Not in a group <span class="pill">${loners.length}</span></h3>
+        ${loners.length ? `<ul class="field-list">${list(loners)}</ul>` : '<p class="muted small">Everyone signed up is in a group.</p>'}`}
+    ${e.waitlist.length ? `<h3>Waiting list</h3><ul class="field-list">${list(e.waitlist)}</ul>` : ""}
+    ${e.can_group ? `<h3>My group</h3><p class="small muted" style="margin-top:0">Choose up to 3 signed-up players to play with. Anyone in the group can change it.</p>
+      ${pickable.length ? `<div class="field-pick">${pickable.map((x) => `<label class="small"><input type="checkbox" value="${x.golfer_id}" ${mine.has(x.golfer_id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</div>`
+        : '<p class="muted small">Nobody else is free to join a group yet.</p>'}
+      <div class="row" style="margin-top:.6rem">${pickable.length ? '<button class="primary small" id="fdSave">Save my group</button>' : ""}
+        ${e.my_group ? '<button class="small" id="fdLeave">Leave my group</button>' : ""}</div>` : ""}
+  </div>`;
+  document.body.append(box);
+  const keys = (ev) => { if (ev.key === "Escape") close(); };
+  const close = () => { document.removeEventListener("keydown", keys); box.remove(); };
+  document.addEventListener("keydown", keys);
+  box.onclick = (ev) => { if (ev.target === box) close(); };
+  $("#fdClose", box).onclick = close;
+  $("#fdClose", box).focus();
+  const boxes = [...box.querySelectorAll(".field-pick input")];
+  const limit = () => { const n = boxes.filter((c) => c.checked).length; boxes.forEach((c) => (c.disabled = !c.checked && n >= 3)); };
+  boxes.forEach((c) => (c.onchange = limit)); limit();
+  const save = (ids, msg) => async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      await api(`/api/events/${eventId}/my-playing-group`, { method: "PUT", json: { golfer_ids: ids() } });
+      toast(msg());
+    } catch (err) { toast(err.message, true); }
+    close();
+    go("signup");  // the page's counts change too; the pop-up opens again with the saved groups
+    const fresh = await api(`/api/organizations/${S.org}/signup`);
+    if (S.view === "signup") openField(eventId, fresh);
+  };
+  if ($("#fdSave", box)) $("#fdSave", box).onclick = save(() => boxes.filter((c) => c.checked).map((c) => Number(c.value)),
+    () => { const n = boxes.filter((c) => c.checked).length; return n ? `Your group of ${n + 1} is saved` : "You're not in a group"; });
+  if ($("#fdLeave", box)) $("#fdLeave", box).onclick = save(() => [], () => "You left your group");
 }
 
 async function scoresView(v) {

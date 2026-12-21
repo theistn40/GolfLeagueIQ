@@ -79,8 +79,10 @@ def event_detail(event_id: int, user: Golfer = Depends(current_user), session: S
                            "in_game": r.in_game, "in_skins": r.in_skins, "handicap_index": r.handicap_index,
                            "course_handicap": r.course_handicap, "playing_handicap": r.playing_handicap,
                            "quota": r.quota, "division": r.division, "team": r.team,
-                           "tee_id": (t := league_day.player_tee(session, e, r)).id, "tee": t.name}
+                           "tee_id": (t := league_day.player_tee(session, e, r)).id, "tee": t.name,
+                           "play_with": r.play_with}
                           for r in sorted(e.registrations, key=lambda r: r.golfer.last_name)],
+        "holes": len(e.course.holes),
         "pairings": [{"group": p.group_number, "tee_time": p.tee_time, "starting_hole": p.starting_hole,
                       "label": p.starting_label, "golfer_ids": p.golfer_ids, "scorekeeper_id": p.scorekeeper_id}
                      for p in league_day.pairings_for(session, e.id)],
@@ -298,6 +300,50 @@ def pairings(event_id: int, body: PairingsIn, user: Golfer = Depends(current_use
     return [{"group": p.group_number, "tee_time": p.tee_time, "label": p.starting_label, "golfer_ids": p.golfer_ids} for p in ps]
 
 
+class StartTypeIn(BaseModel):
+    start_type: str = Field(pattern="^(tee_times|shotgun)$")
+
+
+@router.put("/events/{event_id}/start-type")
+def change_start_type(event_id: int, body: StartTypeIn, user: Golfer = Depends(current_user),
+                      session: Session = Depends(get_session)):
+    """Tee times or a shotgun start. Groups keep their players; a shotgun gives each group a starting hole."""
+    e = get_event(session, user, event_id, "manage_events")
+    league_day.set_start_type(session, e, body.start_type)
+    session.commit()
+    return event_detail(e.id, user, session)
+
+
+class StartHoleIn(BaseModel):
+    hole: int
+
+
+@router.put("/events/{event_id}/pairings/{group}/start")
+def change_starting_hole(event_id: int, group: int, body: StartHoleIn, user: Golfer = Depends(current_user),
+                         session: Session = Depends(get_session)):
+    """Shotgun start: send one group to its starting hole. Live Scoring opens that group on it."""
+    e = get_event(session, user, event_id, "manage_events")
+    league_day.set_starting_hole(session, e, group, body.hole)
+    session.commit()
+    return event_detail(e.id, user, session)
+
+
+class PlayingGroupIn(BaseModel):
+    golfer_ids: list[int] = Field(default_factory=list, max_length=3)  # the others; empty = leave my group
+
+
+@router.put("/events/{event_id}/my-playing-group")
+def my_playing_group(event_id: int, body: PlayingGroupIn, user: Golfer = Depends(current_user),
+                     session: Session = Depends(get_session)):
+    """A signed-up player picks up to 3 others to play with while sign-up is open. Pairings keep them together."""
+    e = get_event(session, user, event_id, "register")
+    if not has_capability(session, user, e.organization_id, "manage_events"):
+        league_day.check_signup_open(e)
+    group = league_day.set_playing_group(session, e, user.id, body.golfer_ids)
+    session.commit()
+    return {"golfer_ids": group}
+
+
 @router.post("/events/{event_id}/start")
 def start(event_id: int, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     e = get_event(session, user, event_id, "manage_events")
@@ -339,6 +385,7 @@ def scorecard(event_id: int, golfer_id: int, user: Golfer = Depends(current_user
 def group_cards(session: Session, e: Event, pairing: Pairing, groups: list[int]) -> dict:
     """One group's scorecards, with the scoring rules so a phone can total them without a connection."""
     return {"group": pairing.group_number, "label": pairing.starting_label, "tee_time": pairing.tee_time, "all_groups": groups,
+            "starting_hole": pairing.starting_hole, "shotgun": e.start_type == "shotgun",
             "scoring": DogfightConfig.from_dict(e.settings.get("dogfight")).to_dict(), "tees": tee_options(e),
             "cards": [league_day.scorecard(session, e, gid) for gid in pairing.golfer_ids]}
 

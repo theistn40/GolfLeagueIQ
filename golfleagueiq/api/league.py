@@ -120,6 +120,7 @@ def signup_dates(org_id: int, user: Golfer = Depends(current_user), session: Ses
     out = []
     for e in shown:
         regs = sorted((r for r in e.registrations if r.status in ("confirmed", "waitlist")), key=lambda r: (r.golfer.last_name, r.golfer.first_name))
+        names = {r.golfer_id: r.golfer.full_name for r in regs}
         my_reg = next((r for r in e.registrations if r.golfer_id == user.id), None)
         mine = my_reg.status if my_reg else None
         deadline = league_day.signup_deadline(e)
@@ -128,7 +129,16 @@ def signup_dates(org_id: int, user: Golfer = Depends(current_user), session: Ses
         row = {**_event_dict(e), "deadline": deadline, "open": now < deadline and e.status != "locked", "mine": mine,
                "max_players": e.max_players, "players": [r.golfer.full_name for r in regs if r.status == "confirmed"],
                "waitlist": [r.golfer.full_name for r in regs if r.status == "waitlist"],
-               "tees": tee_options(e), "my_tee_id": my_tee.id}
+               "tees": tee_options(e), "my_tee_id": my_tee.id,
+               # the Players & groups pop-up: who is signed up, who asked to play together, and the pairings once made
+               "field": [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "group": r.play_with}
+                         for r in regs if r.status == "confirmed"],
+               "my_group": my_reg.play_with if mine == "confirmed" else None,
+               "can_group": mine == "confirmed" and e.status in ("scheduled", "registration_open") and (now < deadline or admin),
+               "start_type": e.start_type,
+               "pairings": [{"group": p.group_number, "label": p.starting_label, "tee_time": p.tee_time,
+                             "names": [names[g] for g in p.golfer_ids if g in names]}
+                            for p in league_day.pairings_for(session, e.id)]}
         if admin:  # administrators sign players up and remove them at any time until play starts
             row["entries"] = [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "status": r.status,
                                "tee_id": league_day.player_tee(session, e, r).id} for r in regs]

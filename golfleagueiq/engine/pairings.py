@@ -23,38 +23,51 @@ def make_groups(
     mode: str = "random",
     max_size: int = 4,
     seed: int | None = None,
+    together: list[list[int]] | None = None,
 ) -> list[list[int]]:
-    """players: player_id -> handicap (or quota). Modes: random, similar, balanced."""
-    ids = list(players)
-    sizes = group_sizes(len(ids), max_size)
+    """players: player_id -> handicap (or quota). Modes: random, similar, balanced.
+
+    together: players who asked to play in the same group. Each such group is placed whole first
+    (in the fullest group it fits), then everyone else fills the remaining places by the mode."""
+    if mode not in ("random", "similar", "balanced"):
+        raise ValueError("mode must be random, similar or balanced")
     rng = random.Random(seed)
+    sizes = group_sizes(len(players), max_size)
+    groups: list[list[int]] = [[] for _ in sizes]
+    units = [[p for p in u if p in players] for u in (together or [])]
+    units = [u for u in units if len(u) > 1]
+    placed = {p for u in units for p in u}
     if mode == "random":
-        rng.shuffle(ids)
-        out, i = [], 0
-        for s in sizes:
-            out.append(ids[i : i + s])
-            i += s
-        return out
-    ordered = sorted(ids, key=lambda p: (players[p], p))
-    if mode == "similar":
-        out, i = [], 0
-        for s in sizes:
-            out.append(ordered[i : i + s])
-            i += s
-        return out
+        rng.shuffle(units)
+    for unit in sorted(units, key=len, reverse=True):
+        room = [i for i in range(len(groups)) if sizes[i] - len(groups[i]) >= len(unit)]
+        if room:  # the group with the least room left that still fits them
+            i = min(room, key=lambda i: (sizes[i] - len(groups[i]), i))
+        else:  # no group has room for them all: they still play together, in the emptiest group
+            i = max(range(len(groups)), key=lambda i: (sizes[i] - len(groups[i]), -i))
+        groups[i].extend(unit)
+    free = lambda i: sizes[i] - len(groups[i])  # noqa: E731
+    singles = [p for p in players if p not in placed]
+    if mode == "random":
+        rng.shuffle(singles)
+    else:
+        singles.sort(key=lambda p: (players[p], p))
     if mode == "balanced":
         # snake draft so each group gets one golfer from each ability band (A/B/C/D)
-        groups: list[list[int]] = [[] for _ in sizes]
-        g_count = len(groups)
-        snake = list(range(g_count)) + list(reversed(range(g_count)))
+        snake = list(range(len(groups))) + list(reversed(range(len(groups))))
         k = 0
-        for pid in ordered:
-            while len(groups[snake[k % len(snake)]]) >= sizes[snake[k % len(snake)]]:
+        for pid in singles:
+            while free(snake[k % len(snake)]) <= 0:
                 k += 1
             groups[snake[k % len(snake)]].append(pid)
             k += 1
-        return groups
-    raise ValueError("mode must be random, similar or balanced")
+    else:
+        i = 0
+        for pid in singles:
+            while free(i) <= 0:
+                i += 1
+            groups[i].append(pid)
+    return [g for g in groups if g]
 
 
 @dataclass
@@ -83,4 +96,16 @@ def assign_shotgun(groups: list[list[int]], start: datetime, holes: int = 18) ->
         wave = i // holes
         label = f"{hole}{chr(ord('A') + wave)}" if len(groups) > holes else str(hole)
         out.append(TeeAssignment(i + 1, g, start, hole, label))
+    return out
+
+
+def shotgun_labels(starts: dict[int, int]) -> dict[int, str]:
+    """group number -> starting hole, to the label on the card: "10", or "10A" / "10B" when groups share a hole."""
+    by_hole: dict[int, list[int]] = {}
+    for group, hole in sorted(starts.items()):
+        by_hole.setdefault(hole, []).append(group)
+    out = {}
+    for hole, groups in by_hole.items():
+        for i, g in enumerate(groups):
+            out[g] = f"{hole}{chr(ord('A') + i)}" if len(groups) > 1 else str(hole)
     return out

@@ -311,6 +311,8 @@ class EventRegistration(TimestampMixin, Base):
     team: Mapped[str | None] = mapped_column(String(40))
     # tees chosen for this date; empty = the golfer's roster tees, or else the date's tees
     tee_id: Mapped[int | None] = mapped_column(ForeignKey("course_tees.id", ondelete="SET NULL"))
+    # players who asked to play together share this key (up to 4 a group); pairings keep them together
+    play_with: Mapped[str | None] = mapped_column(String(40))
     event: Mapped[Event] = relationship(back_populates="registrations")
     golfer: Mapped[Golfer] = relationship()
 

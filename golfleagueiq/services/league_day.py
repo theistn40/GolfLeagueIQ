@@ -138,11 +138,64 @@ def withdraw(session: Session, event: Event, golfer_id: int) -> None:
     if reg is None:
         raise HTTPException(404, "Not registered")
     reg.status = "withdrawn" if event.status in ("live", "locked") else "cancelled"
+    reg.play_with = None
+    _tidy_groups(event)
     # promote the first waitlisted golfer
     if event.status in ("scheduled", "registration_open"):
         wait = sorted((r for r in event.registrations if r.status == "waitlist"), key=lambda r: r.created_at or datetime.min)
         if wait:
             wait[0].status = "confirmed"
+
+
+PLAYING_GROUP_MAX = 4
+
+
+def requested_groups(event: Event) -> list[list[EventRegistration]]:
+    """Players who asked to play together (confirmed players only), each group sorted by name."""
+    out: dict[str, list[EventRegistration]] = {}
+    for r in event.registrations:
+        if r.status == "confirmed" and r.play_with:
+            out.setdefault(r.play_with, []).append(r)
+    return [sorted(g, key=lambda r: (r.golfer.last_name, r.golfer.first_name)) for g in out.values() if len(g) > 1]
+
+
+def _tidy_groups(event: Event) -> None:
+    """A player left alone in a group (everyone else left or cancelled) is no longer in a group."""
+    count: dict[str, int] = {}
+    for r in event.registrations:
+        if r.status == "confirmed" and r.play_with:
+            count[r.play_with] = count.get(r.play_with, 0) + 1
+    for r in event.registrations:
+        if r.play_with and (r.status != "confirmed" or count.get(r.play_with, 0) < 2):
+            r.play_with = None
+
+
+def set_playing_group(session: Session, event: Event, golfer_id: int, partner_ids: list[int]) -> list[int]:
+    """A signed-up player picks up to 3 other signed-up players to play with. Anyone in the group can change
+    it; players left out of the new list leave the group. An empty list leaves the group."""
+    _require_status(event, "scheduled", "registration_open")
+    confirmed = {r.golfer_id: r for r in event.registrations if r.status == "confirmed"}
+    me = confirmed.get(golfer_id)
+    if me is None:
+        raise HTTPException(409, "Sign up for this date first. Players on the waiting list can't form a group yet.")
+    partners = list(dict.fromkeys(p for p in partner_ids if p != golfer_id))
+    if len(partners) > PLAYING_GROUP_MAX - 1:
+        raise HTTPException(400, f"A group is at most {PLAYING_GROUP_MAX} players: choose up to {PLAYING_GROUP_MAX - 1} others")
+    key = me.play_with or f"g{golfer_id}"
+    for p in partners:
+        reg = confirmed.get(p)
+        if reg is None:
+            raise HTTPException(409, "Everyone in your group must be signed up for this date")
+        if reg.play_with not in (None, key):
+            raise HTTPException(409, f"{reg.golfer.full_name} is already in another group")
+    keep = {golfer_id, *partners} if partners else set()
+    for r in event.registrations:
+        if r.play_with == key and r.golfer_id not in keep:
+            r.play_with = None
+    for gid in keep:
+        confirmed[gid].play_with = key
+    _tidy_groups(event)
+    return sorted(keep)
 
 
 # ---------------- steps 5-6: handicaps, quotas, divisions ----------------
@@ -265,7 +318,8 @@ def generate_pairings(session: Session, event: Event, mode: str, seed: int | Non
     _require_status(event, "locked")
     confirmed = [r for r in event.registrations if r.status == "confirmed"]
     vals = {r.golfer_id: float(r.handicap_index if r.handicap_index is not None else 54) for r in confirmed}
-    groups = pair_engine.make_groups(vals, mode=mode, max_size=group_size, seed=seed)
+    together = [[r.golfer_id for r in g] for g in requested_groups(event)]
+    groups = pair_engine.make_groups(vals, mode=mode, max_size=group_size, seed=seed, together=together)
     if event.start_type == "shotgun":
         assignments = pair_engine.assign_shotgun(groups, event.start_at, len(event.course.holes))
     else:
@@ -307,6 +361,47 @@ def add_late_players(session: Session, event: Event, regs: list[EventRegistratio
                     golfer_ids=[reg.golfer_id], scorekeeper_id=reg.golfer_id)
         session.add(p)
         groups.append(p)
+    if event.start_type == "shotgun":
+        _relabel(groups)
+
+
+START_CHANGEABLE = ("scheduled", "registration_open", "locked", "live")
+
+
+def _relabel(groups: list[Pairing]) -> None:
+    labels = pair_engine.shotgun_labels({p.group_number: p.starting_hole for p in groups})
+    for p in groups:
+        p.starting_label = labels[p.group_number]
+
+
+def set_start_type(session: Session, event: Event, start_type: str) -> None:
+    """Tee times or shotgun. Groups already made keep their players: a shotgun gives each group its own
+    starting hole (change any of them with set_starting_hole); tee times start everyone on hole 1."""
+    _require_status(event, *START_CHANGEABLE)
+    event.start_type = start_type
+    groups = pairings_for(session, event.id)
+    if start_type == "shotgun":
+        plan = pair_engine.assign_shotgun([p.golfer_ids for p in groups], event.start_at, len(event.course.holes))
+    else:
+        plan = pair_engine.assign_tee_times([p.golfer_ids for p in groups], event.start_at, event.tee_interval_minutes)
+    for p, a in zip(groups, plan):
+        p.tee_time, p.starting_hole, p.starting_label = a.tee_time, a.starting_hole, a.starting_label
+
+
+def set_starting_hole(session: Session, event: Event, group_number: int, hole: int) -> Pairing:
+    """Shotgun start: the administrator sends a group to a starting hole. Groups sharing a hole become A and B."""
+    _require_status(event, "locked", "live")
+    if event.start_type != "shotgun":
+        raise HTTPException(409, "Choose a shotgun start first")
+    if not 1 <= hole <= len(event.course.holes):
+        raise HTTPException(400, f"Starting hole must be 1 to {len(event.course.holes)}")
+    groups = pairings_for(session, event.id)
+    p = next((g for g in groups if g.group_number == group_number), None)
+    if p is None:
+        raise HTTPException(404, "Group not found")
+    p.starting_hole = hole
+    _relabel(groups)
+    return p
 
 
 def remove_from_groups(session: Session, event: Event, golfer_id: int) -> None:
@@ -456,7 +551,27 @@ def leaderboard(session: Session, event: Event) -> dict:
         })
     skins = skins_summary(session, event)
     return {"event_id": event.id, "status": event.status, "competitions": boards, "skins": skins,
+            "field": field_to_par(session, event, holes, field), "start_type": event.start_type,
             "updated_at": datetime.now(timezone.utc).isoformat()}
+
+
+def field_to_par(session: Session, event: Event, holes, field: list[PlayerRound]) -> list[dict]:
+    """Everyone playing the date, with their gross score against par for the holes played so far.
+    Best to par first; players who have not started yet come last."""
+    par = {h.number: h.par for h in holes}
+    start = {}
+    for p in pairings_for(session, event.id):
+        for gid in p.golfer_ids:
+            start[gid] = {"group": p.group_number, "label": p.starting_label, "tee_time": p.tee_time}
+    rows = []
+    for pr in field:
+        played = {h: g for h, g in pr.gross.items() if h in par}
+        rows.append({"golfer_id": pr.player_id, "name": pr.name, **start.get(pr.player_id, {"group": None}),
+                     "thru": len(played), "complete": len(played) == len(par),
+                     "gross": sum(played.values()) if played else None,
+                     "to_par": sum(g - par[h] for h, g in played.items()) if played else None})
+    rows.sort(key=lambda r: (r["to_par"] is None, r["to_par"] or 0, -r["thru"], r["name"]))
+    return rows
 
 
 def _row(r) -> dict:
