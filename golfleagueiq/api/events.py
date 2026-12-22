@@ -16,6 +16,7 @@ from ..models import CompetitionResult, CourseTee, Event, EventCompetition, Golf
 from ..security import current_user, has_capability, require
 from ..services import league_day
 from ..services import schedule as sched_svc
+from ..services.notify import notify
 from .common import file_response, get_event, get_org, money
 
 router = APIRouter(prefix="/api", tags=["league day"])
@@ -36,6 +37,7 @@ class EventIn(BaseModel):
     registration_deadline: datetime | None = None
     season_id: int | None = None
     start_type: str = Field("tee_times", pattern="^(tee_times|shotgun)$")
+    start_holes: list[int] | None = Field(None, max_length=72)  # shotgun: group 1's starting hole, group 2's, ...
     tee_interval_minutes: int = Field(10, ge=5, le=20)
     max_players: int | None = Field(None, ge=1)
     competitions: list[CompetitionIn] | None = None
@@ -68,7 +70,7 @@ def event_detail(event_id: int, user: Golfer = Depends(current_user), session: S
     settings = dict(e.settings)
     return {
         "id": e.id, "organization_id": e.organization_id, "name": e.name, "status": e.status,
-        "start_at": e.start_at, "start_type": e.start_type, "course": {"id": e.course.id, "name": e.course.name,
+        "start_at": e.start_at, "start_type": e.start_type, "start_holes": e.start_holes, "course": {"id": e.course.id, "name": e.course.name,
         "facility": e.course.facility.name}, "tee": {"id": e.tee.id, "name": e.tee.name, "slope": e.tee.slope,
         "course_rating": e.tee.course_rating, "par": e.tee.par},
         "settings": settings, "rules_version": e.rules_version, "max_players": e.max_players,
@@ -280,8 +282,11 @@ def patch_registration(event_id: int, golfer_id: int, body: RegistrationPatch, u
     reg = next((r for r in e.registrations if r.golfer_id == golfer_id), None)
     if reg is None:
         raise HTTPException(404, "Not registered")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    for k, v in changes.items():
         setattr(reg, k, v)
+    if "quota" in changes and "division" not in changes and e.status == "locked":
+        league_day.set_flight(session, e, reg)
     session.commit()
     return {"ok": True}
 
@@ -342,6 +347,41 @@ def my_playing_group(event_id: int, body: PlayingGroupIn, user: Golfer = Depends
     group = league_day.set_playing_group(session, e, user.id, body.golfer_ids)
     session.commit()
     return {"golfer_ids": group}
+
+
+class GroupSignUpIn(BaseModel):
+    golfer_ids: list[int] = Field(min_length=1, max_length=3)  # the others: 1 = twosome, 2 = threesome, 3 = foursome
+    tee_id: int | None = None  # my tees
+
+
+@router.post("/events/{event_id}/group-signup")
+def group_sign_up(event_id: int, body: GroupSignUpIn, user: Golfer = Depends(current_user),
+                  session: Session = Depends(get_session)):
+    """Sign up as a twosome, threesome or foursome in one step. The other players are told, and can cancel."""
+    e = get_event(session, user, event_id, "register")
+    if not has_capability(session, user, e.organization_id, "manage_events"):
+        league_day.check_signup_open(e)
+    added = league_day.group_sign_up(session, e, user.id, body.golfer_ids, body.tee_id)
+    notify(session, e.organization_id, added, f"You're signed up: {e.name}",
+           f"{user.full_name} signed you up to play together on {e.start_at:%A %b %d at %I:%M %p}. "
+           "Open the Sign Up page to change your tees or cancel.")
+    session.commit()
+    return {"golfer_ids": [user.id, *body.golfer_ids], "added": added}
+
+
+class AssignGroupIn(BaseModel):
+    golfer_ids: list[int] = Field(min_length=1, max_length=4)
+    to: str = Field(min_length=1, max_length=40)  # a group, "new", or "none" (before pairings are made)
+
+
+@router.put("/events/{event_id}/assign-group")
+def assign_group(event_id: int, body: AssignGroupIn, user: Golfer = Depends(current_user),
+                 session: Session = Depends(get_session)):
+    """The administrator puts individuals, twosomes or threesomes into a group before play starts."""
+    e = get_event(session, user, event_id, "manage_events")
+    league_day.assign_group(session, e, user, body.golfer_ids, body.to)
+    session.commit()
+    return event_detail(e.id, user, session)
 
 
 @router.post("/events/{event_id}/start")
@@ -435,6 +475,18 @@ def approve(event_id: int, user: Golfer = Depends(current_user), session: Sessio
     if e.settings.get("plays_for_money"):  # money settlement needs the treasurer / league admin
         require(session, user, e.organization_id, "manage_finances")
     out = league_day.approve(session, e, user)
+    session.commit()
+    return out
+
+
+@router.put("/events/{event_id}/approved-scores")
+def change_approved_scores(event_id: int, body: ScoresIn, user: Golfer = Depends(current_user),
+                           session: Session = Depends(get_session)):
+    """Correct scores after approval (before the date is closed). Payouts are worked out again and stay approved."""
+    e = get_event(session, user, event_id, "manage_events")
+    if e.settings.get("plays_for_money"):  # it approves the new payouts, so it needs the same right as approving
+        require(session, user, e.organization_id, "manage_finances")
+    out = league_day.correct_scores(session, e, user, [s.model_dump() for s in body.scores])
     session.commit()
     return out
 

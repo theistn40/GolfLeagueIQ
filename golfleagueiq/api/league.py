@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from ..config import settings
 from ..db import get_session
@@ -46,7 +46,7 @@ def round_rows(session: Session, e: Event) -> tuple[list[dict], list]:
         if not pr.gross:
             continue
         net = net_scores(pr.gross, pr.playing_handicap, holes, cfg.max_strokes_per_hole)
-        points = sum(score_round(pr, holes, cfg).hole_points.values())
+        points = score_round(pr, holes, cfg).earned
         rows.append({"golfer_id": pr.player_id, "name": pr.name, "thru": len(pr.gross), "complete": len(pr.gross) == len(holes),
                      "gross": sum(pr.gross.values()), "to_par": sum(g - par[h] for h, g in pr.gross.items()),
                      "net": sum(net.values()), "points": points, "quota": pr.quota,
@@ -143,12 +143,15 @@ def signup_dates(org_id: int, user: Golfer = Depends(current_user), session: Ses
             row["entries"] = [{"golfer_id": r.golfer_id, "name": r.golfer.full_name, "status": r.status,
                                "tee_id": league_day.player_tee(session, e, r).id} for r in regs]
         out.append(row)
-    result = {"dates": out, "later": len(upcoming) - len(shown), "admin": admin}
+    members = session.scalars(select(OrganizationMembership).join(Golfer).where(
+        OrganizationMembership.organization_id == org_id, OrganizationMembership.status != "inactive")
+        .options(contains_eager(OrganizationMembership.golfer)).order_by(Golfer.last_name, Golfer.first_name))
+    roster = [{"golfer_id": m.golfer_id, "name": m.golfer.full_name, "substitute": m.status == "guest"} for m in members]
+    # partners: who a player can sign up with as a twosome, threesome or foursome (names only)
+    result = {"dates": out, "later": len(upcoming) - len(shown), "admin": admin,
+              "partners": [m for m in roster if m["golfer_id"] != user.id]}
     if admin:
-        members = session.scalars(select(OrganizationMembership).join(Golfer).where(
-            OrganizationMembership.organization_id == org_id, OrganizationMembership.status != "inactive")
-            .order_by(Golfer.last_name, Golfer.first_name))
-        result["roster"] = [{"golfer_id": m.golfer_id, "name": m.golfer.full_name, "substitute": m.status == "guest"} for m in members]
+        result["roster"] = roster
     return result
 
 

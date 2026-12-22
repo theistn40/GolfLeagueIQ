@@ -7,7 +7,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_session
 from ..engine.calendar import weekly_dates
@@ -236,7 +236,7 @@ def patch_member(org_id: int, golfer_id: int, body: MemberPatch, user: Golfer = 
             setattr(m.golfer, fld, changes.pop(fld))
     if "handicap_index" in changes:
         org_svc.set_handicap_index(session, m.golfer, changes.pop("handicap_index"), "manual")
-    if "points_quota" in changes and changes["points_quota"] != m.points_quota:
+    if changes.get("points_quota") is not None and changes["points_quota"] != m.points_quota:
         session.add(QuotaHistory(golfer_id=golfer_id, organization_id=org_id, old_quota=m.points_quota,
                                  new_quota=changes["points_quota"], reason="manual"))
     if "league_handicap" in changes and changes["league_handicap"] is not None:
@@ -373,6 +373,8 @@ class ScheduleIn(BaseModel):
     course_id: int
     tee_id: int
     skip_dates: list[date] = []
+    start_type: str = Field("tee_times", pattern="^(tee_times|shotgun)$")
+    start_holes: list[int] | None = Field(None, max_length=72)  # shotgun: group 1's starting hole, group 2's, ...
     competitions: list[dict] | None = None
 
 
@@ -394,7 +396,8 @@ def create_recurring_schedule(org_id: int, body: ScheduleIn, user: Golfer = Depe
         ev = league_day.create_event(session, org, user, {
             "name": f"{body.name} — {d:%b %d}", "course_id": body.course_id, "tee_id": body.tee_id,
             "start_at": datetime(d.year, d.month, d.day, hh, mm), "season_id": season.id,
-            "schedule_id": sched.id, "competitions": body.competitions})
+            "schedule_id": sched.id, "competitions": body.competitions,
+            "start_type": body.start_type, "start_holes": body.start_holes})
         created.append(ev.id)
     session.commit()
     return {"schedule_id": sched.id, "events_created": len(created), "event_ids": created}
@@ -417,8 +420,10 @@ def list_schedules(org_id: int, user: Golfer = Depends(current_user), session: S
 @router.get("/{org_id}/events")
 def list_events(org_id: int, user: Golfer = Depends(current_user), session: Session = Depends(get_session)):
     get_org(session, user, org_id)
-    evs = session.scalars(select(Event).where(Event.organization_id == org_id).order_by(Event.start_at)).all()
+    evs = session.scalars(select(Event).where(Event.organization_id == org_id).order_by(Event.start_at).options(
+        selectinload(Event.registrations), selectinload(Event.competitions))).all()
     return [{"id": e.id, "name": e.name, "start_at": e.start_at, "status": e.status,
+             "start_type": e.start_type, "games": [c.competition_type for c in e.competitions],
              "signup_deadline": league_day.signup_deadline(e), "course": e.course.name, "registered": sum(1 for r in e.registrations if r.status == "confirmed")}
             for e in evs]
 

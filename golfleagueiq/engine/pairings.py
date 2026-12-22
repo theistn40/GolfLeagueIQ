@@ -99,6 +99,24 @@ def assign_shotgun(groups: list[list[int]], start: datetime, holes: int = 18) ->
     return out
 
 
+def shotgun_from_plan(groups: list[list[int]], start: datetime, plan: list[int], holes: int = 18) -> list[TeeAssignment]:
+    """Shotgun start on holes chosen in advance: plan[0] is group 1's hole, and so on. Groups beyond the plan
+    (or whose planned hole is not on this course) take the next holes nobody starts on."""
+    wanted = [plan[i] if i < len(plan) and 1 <= plan[i] <= holes else None for i in range(len(groups))]
+    free = [h for h in range(1, holes + 1) if h not in wanted]
+    spare = 0
+    starts: dict[int, int] = {}
+    for i, hole in enumerate(wanted):
+        if hole is None and free:
+            hole = free.pop(0)
+        elif hole is None:  # every hole is taken: share them, from hole 1
+            hole = spare % holes + 1
+            spare += 1
+        starts[i + 1] = hole
+    labels = shotgun_labels(starts)
+    return [TeeAssignment(i + 1, g, start, starts[i + 1], labels[i + 1]) for i, g in enumerate(groups)]
+
+
 def shotgun_labels(starts: dict[int, int]) -> dict[int, str]:
     """group number -> starting hole, to the label on the card: "10", or "10A" / "10B" when groups share a hole."""
     by_hole: dict[int, list[int]] = {}

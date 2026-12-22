@@ -467,6 +467,10 @@ async function rosterView(v) {
 const teeLabel = (t) => `${t.name}${t.gender === "F" ? " (women)" : ""} ${t.course_rating}/${t.slope}`;
 const parseHi = (s) => (String(s).trim().startsWith("+") ? -parseFloat(s.slice(1)) : parseFloat(s));
 
+/* One-of-several switch: options are [value, label] pairs */
+const segmented = (name, options, chosen) => `<span class="seg" role="radiogroup">${options.map(([val, label]) =>
+  `<label><input type="radio" name="${name}" value="${val}" ${val === chosen ? "checked" : ""}><span>${esc(label)}</span></label>`).join("")}</span>`;
+
 /* ---------------- league day ---------------- */
 const STEPS = ["registration_open", "locked", "live", "calculated", "approved", "closed"];
 const STEP_LABEL = { registration_open: "Registration", locked: "Handicaps & divisions", live: "Live play",
@@ -523,29 +527,28 @@ async function dayView(v) {
             <option value="shotgun" ${shotgun ? "selected" : ""}>Shotgun</option></select></label>` : ""}
           ${ev.status === "locked" ? `<select id="pairMode"><option value="random">Random</option><option value="balanced">Balanced (A/B/C/D)</option>
             <option value="similar">Similar ability</option></select><button id="pairBtn">Generate pairings</button>
-            <input id="flightN" type="number" min="1" max="8" value="4" size="2"><button id="flightBtn">Equal flights</button>
+            ${s.dogfight?.method === "make_points" && ev.competitions.some((c) => c.type === "dogfight") ? "" : `<input id="flightN" type="number" min="1" max="8" value="4" size="2"><button id="flightBtn">Equal flights</button>`}
             <button class="primary" id="startBtn" ${ev.pairings.length ? "" : "disabled"}>Start live play</button>` : ""}
           ${["live", "calculated"].includes(ev.status) ? `<button class="primary" id="calcBtn">Calculate results & payouts</button>` : ""}
           ${ev.status === "calculated" ? `<button class="primary" id="approveBtn">Approve final results</button>` : ""}
           ${ev.status === "approved" ? `<button class="primary" id="closeBtn">Close playing date</button>` : ""}
         </div>` : ""}
+        ${admin && shotgun && ev.start_holes?.length && !ev.pairings.length ? `<p class="small muted">Starting holes from the schedule:
+          ${ev.start_holes.map((h, i) => `group ${i + 1} on hole ${h}`).join(", ")}. Generate pairings uses them.</p>` : ""}
         ${!admin && ["registration_open", "scheduled"].includes(ev.status) ? `<button class="primary" id="regMe">Register me</button>` : ""}
         <div id="calcOut"></div>
       </div>
       ${admin && ev.pairings.length && ["locked", "live", "calculated"].includes(ev.status) ? `<h3>Phone scoring</h3><div class="card">
         <p style="margin-top:0">Each group scans its own QR code to enter scores after every hole. Players don't need an account.</p>
         <button class="primary" id="qrBtn">Show QR codes</button><div id="qrOut"></div></div>` : ""}
-      <h3>Reports</h3>
-      <div class="card">
-        ${["registrations", "pairings", "results", "skins", "payouts"].map((k) => `<div class="row" style="margin-bottom:.4rem">
-          <span style="min-width:7.5rem">${k[0].toUpperCase() + k.slice(1)}</span>${fmtButtons(`/api/events/${ev.id}/reports/${k}`, `${ev.name}-${k}`)}</div>`).join("")}
-      </div>
+      ${admin && ev.status === "approved" ? fixScoresCard(ev) : ""}
       ${ev.pairings.length ? `<h3>Pairings & ${shotgun ? "starting holes" : "tee times"}</h3><div class="card scroll">
         ${holeEdit ? `<p class="small muted" style="margin-top:0">Shotgun start at ${esc(when(ev.start_at))}: choose each group's starting hole.
           Groups on the same hole become A and B. Live Scoring opens each group on its hole.</p>` : ""}
         <table><tr><th>Group</th><th>${shotgun ? "Starting hole" : "Start"}</th><th>Players</th></tr>
         ${ev.pairings.map((p) => `<tr><td>${p.group}</td><td class="nm">${startCell(p)}</td>
           <td>${p.golfer_ids.map((g) => esc(names[g] || g)).join(", ")}</td></tr>`).join("")}</table></div>` : ""}
+      ${admin && ["registration_open", "scheduled", "locked"].includes(ev.status) && confirmed.length ? assignCard(ev, confirmed) : ""}
       <h3>Field <span class="pill">${confirmed.length} confirmed</span></h3>
       <div class="card scroll"><table><tr><th>Golfer</th><th>Status</th><th>Tees</th><th class="num">Index</th><th class="num">Course</th><th class="num">Playing</th><th class="num">Quota</th><th>Division</th><th>Game</th><th>Skins</th></tr>
         ${ev.registrations.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.tee || "")}</td><td class="num">${fmtHi(r.handicap_index)}</td>
@@ -553,10 +556,12 @@ async function dayView(v) {
           <td>${esc(r.division || "")}</td><td>${r.in_game ? "✓" : ""}</td><td>${r.in_skins ? "✓" : ""}</td></tr>`).join("")}</table></div>`;
   }
   v.innerHTML = `<h2>League day</h2><div class="row" style="margin-bottom:1rem">${html}
-    ${admin ? '<button id="newEvBtn">+ New playing date</button>' : ""}</div><div id="newEv"></div>${body || '<div class="card">No events yet.</div>'}`;
+    ${admin ? '<button id="newEvBtn">+ New playing date</button>' : ""}${ev ? reportsMenu(ev) : ""}</div><div id="newEv"></div>${body || '<div class="card">No events yet.</div>'}`;
   bindPicker("day");
   if (admin) $("#newEvBtn").onclick = () => newEventForm($("#newEv"));
   if (!ev) return;
+  bindAssign(v, ev);
+  bindFixScores(v, ev);
   const act = (id, fn) => { const b = $("#" + id); if (b) b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { toast(e.message, true); b.disabled = false; } }; };
   act("regAll", async () => {
     const members = await api(`/api/organizations/${S.org}/members`);
@@ -601,6 +606,148 @@ async function dayView(v) {
       <p class="muted small">GolfLeagueIQ records money only; it is settled outside the app.</p>
       <button class="primary" onclick="go('day')">Continue</button>`;
   });
+}
+
+/* League Day: reports in a pop-out menu */
+const REPORT_KINDS = ["registrations", "pairings", "results", "skins", "payouts"];
+function reportsMenu(ev) {
+  return `<div class="popout"><button data-popout="repMenu" aria-expanded="false" aria-controls="repMenu">Reports ▾</button>
+    <div class="popout-menu" id="repMenu" hidden>${REPORT_KINDS.map((k) => `<div class="popout-row"><span>${k[0].toUpperCase() + k.slice(1)}</span>
+      <div class="row">${fmtButtons(`/api/events/${ev.id}/reports/${k}`, `${ev.name}-${k}`).replace(/<button/g, '<button class="small"')}</div></div>`).join("")}</div></div>`;
+}
+function closePopouts(except) {
+  document.querySelectorAll(".popout-menu:not([hidden])").forEach((m) => { if (m !== except) {
+    m.hidden = true; $(`[data-popout="${m.id}"]`)?.setAttribute("aria-expanded", "false"); } });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-popout]");
+  const menu = b ? $("#" + b.dataset.popout) : null;
+  if (!menu) { if (!e.target.closest(".popout-menu")) closePopouts(); return; }
+  closePopouts(menu);
+  menu.hidden = !menu.hidden;
+  b.setAttribute("aria-expanded", String(!menu.hidden));
+});
+document.addEventListener("keydown", (e) => {
+  const open = e.key === "Escape" && $(".popout-menu:not([hidden])");
+  if (open) { closePopouts(); $(`[data-popout="${open.id}"]`)?.focus(); }
+});
+
+/* League Day: the administrator puts individuals, twosomes and threesomes into groups before play starts */
+const GROUP_SIZE = ["", "Individual", "Twosome", "Threesome", "Foursome"];
+function assignCard(ev, confirmed) {
+  const paired = ev.pairings.length > 0;
+  let groups;
+  if (paired) {
+    groups = ev.pairings.map((p) => ({ to: String(p.group), title: `Group ${p.group}`, ids: p.golfer_ids }));
+  } else {
+    const by = {};
+    confirmed.forEach((r) => { if (r.play_with) (by[r.play_with] ||= []).push(r.golfer_id); });
+    groups = Object.entries(by).map(([to, ids], i) => ({ to, title: `Group ${i + 1}`, ids }));
+  }
+  const reg = Object.fromEntries(confirmed.map((r) => [r.golfer_id, r]));
+  const placed = new Set(groups.flatMap((g) => g.ids));
+  const alone = confirmed.filter((r) => !placed.has(r.golfer_id));
+  const player = (id) => `<label><input type="checkbox" data-move="${id}"> ${esc(reg[id]?.name || id)}</label>`;
+  return `<h3>Assign players to groups</h3><div class="card" id="assignCard">
+    <p class="small muted" style="margin-top:0">Tick individuals, or a whole twosome or threesome, and move them into a group of up to 4.
+      ${paired ? "This changes the pairings above. Generating pairings again redraws every group." : "Generate pairings keeps these groups together and fills their open places."}</p>
+    <div class="row assign-bar"><b id="asCount">Nobody ticked</b><label class="small row">Move to <select id="asTo">
+        <option value="">Choose a group…</option>${groups.map((g) => `<option value="${esc(g.to)}" data-ids="${g.ids.join(",")}">${g.title} (${g.ids.length} of 4)</option>`).join("")}
+        <option value="new">New group</option>${paired ? "" : '<option value="none">No group (individual)</option>'}</select></label>
+      <button class="primary small" id="asMove" disabled>Move</button></div>
+    <div class="field-groups">${groups.map((g) => `<div class="field-group assign"><label class="assign-all"><input type="checkbox" data-all> <b>${g.title}</b>
+        <span class="muted small">${GROUP_SIZE[g.ids.length] || `${g.ids.length} players`}</span></label>${g.ids.map(player).join("")}</div>`).join("")}</div>
+    ${alone.length ? `<h3>${paired ? "Not in a group yet" : "Individuals"} <span class="pill">${alone.length}</span></h3>
+      <div class="assign field-pick">${alone.map((r) => player(r.golfer_id)).join("")}</div>` : ""}</div>`;
+}
+function bindAssign(v, ev) {
+  const card = $("#assignCard");
+  if (!card) return;
+  const boxes = [...card.querySelectorAll("[data-move]")];
+  const ticked = () => boxes.filter((b) => b.checked).map((b) => Number(b.dataset.move));
+  const update = () => {
+    const ids = ticked();
+    $("#asCount").textContent = ids.length ? `${plural(ids.length, "player")} ticked` : "Nobody ticked";
+    $("#asTo").querySelectorAll("option").forEach((o) => {  // only groups with room for everyone ticked
+      if (o.dataset.ids) o.disabled = new Set([...o.dataset.ids.split(",").map(Number), ...ids]).size > 4;
+      if (o.value === "new") o.disabled = ids.length > 4 || (!ev.pairings.length && ids.length === 1);
+    });
+    if ($("#asTo").selectedOptions[0]?.disabled) $("#asTo").value = "";
+    $("#asMove").disabled = !ids.length || ids.length > 4 || !$("#asTo").value;
+    card.querySelectorAll("[data-all]").forEach((a) => {
+      const own = [...a.closest(".field-group").querySelectorAll("[data-move]")];
+      a.checked = own.every((b) => b.checked); a.indeterminate = !a.checked && own.some((b) => b.checked);
+    });
+  };
+  boxes.forEach((b) => (b.onchange = update));
+  $("#asTo").onchange = update;
+  card.querySelectorAll("[data-all]").forEach((a) => (a.onchange = () => {
+    const on = a.checked; a.closest(".field-group").querySelectorAll("[data-move]").forEach((b) => (b.checked = on)); update(); }));
+  $("#asMove").onclick = (e) => busy(e.currentTarget, async () => {
+    const ids = ticked(), where = $("#asTo").selectedOptions[0].text.replace(/ \(.*/, "");
+    await api(`/api/events/${ev.id}/assign-group`, { method: "PUT", json: { golfer_ids: ids, to: $("#asTo").value } });
+    toast(`${plural(ids.length, "player")} moved to ${where.toLowerCase()}`);
+    const y = window.scrollY;
+    await dayView(v);
+    window.scrollTo(0, y);
+  });
+  update();
+}
+
+/* League Day: a switch to correct one group's scores after approval. Payouts are worked out again. */
+function fixScoresCard(ev) {
+  return `<div class="card" id="fixCard"><label class="switch"><input type="checkbox" role="switch" id="fixOn" ${S.fixScores === ev.id ? "checked" : ""}>
+      <span>Change approved scores</span></label>
+    <p class="small muted">Correct a group's scores before you close the date. Results, skins and payouts are worked out again and stay approved.
+      Once the date is closed, scores are final.</p><div id="fixBox"></div><div id="fixDone"></div></div>`;
+}
+function bindFixScores(v, ev) {
+  const sw = $("#fixOn");
+  if (!sw) return;
+  let group = ev.pairings[0]?.group, unsaved = () => false;
+  const leave = () => !unsaved() || confirm("Scores you changed are not saved. Leave without saving?");
+  const show = async () => {
+    S.fixScores = sw.checked ? ev.id : null;
+    if (!sw.checked) { unsaved = () => false; return ($("#fixBox").innerHTML = ""); }
+    if (!group) return ($("#fixBox").innerHTML = '<p class="muted">This date has no groups.</p>');
+    const data = await api(`/api/events/${ev.id}/my-group?group=${group}`);
+    if (!$("#fixBox")) return;
+    const holes = data.cards[0].holes;
+    $("#fixBox").innerHTML = `<div class="row" style="margin:.75rem 0"><label class="small row">Group <select id="fixGroup">${ev.pairings.map((p) =>
+        `<option value="${p.group}" ${p.group === group ? "selected" : ""}>Group ${p.group}</option>`).join("")}</select></label></div>
+      <div class="scroll"><table class="holes fix"><tr><th>Hole</th>${holes.map((h) => `<th class="num">${h.hole}</th>`).join("")}<th class="num">Total</th></tr>
+        <tr class="muted small"><td>Par</td>${holes.map((h) => `<td>${h.par}</td>`).join("")}<td>${holes.reduce((t, h) => t + h.par, 0)}</td></tr>
+        ${data.cards.map((c) => `<tr data-row="${c.golfer_id}"><td class="nm">${esc(c.name)}</td>${c.holes.map((h) => `<td><input type="number" inputmode="numeric" min="1"
+          max="${h.par + 10}" value="${h.gross ?? ""}" data-was="${h.gross ?? ""}" data-g="${c.golfer_id}" data-h="${h.hole}" aria-label="${esc(c.name)}, hole ${h.hole}"></td>`).join("")}
+          <td><b data-total></b></td></tr>`).join("")}</table></div>
+      <div class="row" style="margin-top:.75rem"><button class="primary" id="fixSave" disabled>Save changed scores</button><button id="fixUndo" disabled>Undo changes</button>
+        <span class="muted small" id="fixNote"></span></div>`;
+    const inputs = [...$("#fixBox").querySelectorAll("input[data-g]")];
+    const changed = () => inputs.filter((i) => i.value !== i.dataset.was);
+    const valid = (i) => i.value !== "" && Number.isInteger(Number(i.value)) && Number(i.value) >= 1 && Number(i.value) <= Number(i.max);
+    unsaved = () => changed().length > 0;
+    const update = () => {
+      const c = changed(), bad = c.filter((i) => !valid(i));
+      inputs.forEach((i) => { i.classList.toggle("changed", c.includes(i)); i.classList.toggle("bad", bad.includes(i)); });
+      $("#fixBox").querySelectorAll("[data-row]").forEach((r) => ($("[data-total]", r).textContent = [...r.querySelectorAll("input")].reduce((t, i) => t + Number(i.value), 0)));
+      $("#fixSave").disabled = !c.length || bad.length > 0; $("#fixUndo").disabled = !c.length;
+      $("#fixNote").textContent = bad.length ? "Enter a score from 1 to par + 10" : c.length ? `${plural(c.length, "score")} changed, not saved yet` : "";
+    };
+    inputs.forEach((i) => (i.oninput = update));
+    $("#fixUndo").onclick = () => { inputs.forEach((i) => (i.value = i.dataset.was)); update(); };
+    $("#fixGroup").onchange = (e) => { if (!leave()) return (e.target.value = group); group = Number(e.target.value); $("#fixDone").innerHTML = ""; show().catch((err) => toast(err.message, true)); };
+    $("#fixSave").onclick = (e) => busy(e.currentTarget, async () => {
+      const r = await api(`/api/events/${ev.id}/approved-scores`, { method: "PUT", json: {
+        scores: changed().map((i) => ({ golfer_id: Number(i.dataset.g), hole: Number(i.dataset.h), gross: Number(i.value) })) } });
+      toast(`${plural(r.changes.length, "score")} saved`);
+      $("#fixDone").innerHTML = `<div class="notice" style="margin-top:.75rem"><b>Saved.</b> ${r.changes.map((c) => `${esc(c.name)}, hole ${c.hole}: ${c.old ?? "—"} → ${c.new}`).join(" · ")}
+        <br>${r.payout_changes.length ? `<b>Payouts changed:</b> ${r.payout_changes.map((p) => `${esc(p.name)} ${money(p.old_cents)} → ${money(p.new_cents)}`).join(" · ")}` : "Payouts are the same."}</div>`;
+      await show();
+    });
+    update();
+  };
+  sw.onchange = () => { if (!sw.checked && !leave()) return (sw.checked = true); $("#fixDone").innerHTML = ""; show().catch((e) => toast(e.message, true)); };
+  if (sw.checked) show().catch((e) => toast(e.message, true));
 }
 
 async function showCodes(ev, renew) {
@@ -702,12 +849,14 @@ $("#syncBadge").onclick = async () => {
 function recalculate(card, scoring) {
   if (!scoring) return;
   const p = scoring.points;
-  const points = (d) => (d <= -3 ? p.albatross : { "-2": p.eagle, "-1": p.birdie, 0: p.par, 1: p.bogey, 2: p.double_bogey }[d] ?? p.triple_bogey_or_worse);
+  const make = scoring.method === "make_points";  // 108 minus the score, plus birdie and eagle bonuses
+  const points = (d) => make ? 2 - d + (d <= -2 ? scoring.eagle_bonus : d === -1 ? scoring.birdie_bonus : 0) : (d <= -3 ? p.albatross : { "-2": p.eagle, "-1": p.birdie, 0: p.par, 1: p.bogey, 2: p.double_bogey }[d] ?? p.triple_bogey_or_worse);
   card.holes.filter((h) => h.gross != null).forEach((h) => {
     h.net = h.gross - h.strokes;
     h.points = points((scoring.scoring_basis === "net" ? h.net : h.gross) - h.par);
   });
   card.total_points = card.holes.reduce((t, h) => t + (h.points ?? 0), 0);
+  if (make && card.holes.every((h) => h.gross != null)) card.total_points += card.holes.reduce((t, h) => t + 4 - h.par, 0);
 }
 
 /* Running totals for a scorecard. Net and points come from the server, so they lag behind unsynced holes. */
@@ -980,6 +1129,16 @@ async function signupView(v) {
     if (e.mine === "waitlist") return `<span class="pill">On the waiting list</span>${can(e) ? `<button class="small" data-leave="${e.id}">Cancel</button>` : ""}`;
     return can(e) ? `<button class="primary" data-join="${e.id}">Sign up</button>` : "";
   };
+  const groupBox = (e) => {  // sign up alone, or as a twosome, threesome or foursome
+    if (["confirmed", "waitlist"].includes(e.mine) || !can(e) || e.status === "locked") return "";
+    const taken = new Set(e.field.filter((x) => x.group).map((x) => x.golfer_id));
+    const opts = d.partners.filter((p) => !taken.has(p.golfer_id)).map((p) =>
+      `<option value="${p.golfer_id}">${esc(p.name)}${p.substitute ? " (substitute)" : ""}</option>`).join("");
+    return `<div class="group-signup" data-group="${e.id}"><div class="row"><span class="small">Sign up as</span>${segmented(`size${e.id}`,
+        [[1, "Individual"], [2, "Twosome"], [3, "Threesome"], [4, "Foursome"]], 1)}</div>
+      <div class="row partners">${[2, 3, 4].map((n) => `<select data-partner="${n}" aria-label="Player ${n}" hidden><option value="">Player ${n}…</option>${opts}</select>`).join("")}</div>
+      <p class="muted small" hidden>Everyone you choose is signed up with you and told about it. The pairings keep you together.</p></div>`;
+  };
   const adminBox = (e) => {
     const inField = new Set(e.entries.map((x) => x.golfer_id));
     const free = d.roster.filter((m) => !inField.has(m.golfer_id));
@@ -1003,6 +1162,7 @@ async function signupView(v) {
       <div class="row" style="margin-bottom:.5rem"><button class="small" data-field="${e.id}">Players & groups</button>
         <span class="muted small">${e.players.length}${e.max_players ? ` of ${e.max_players}` : ""} signed up${e.waitlist.length ? ` · ${e.waitlist.length} waiting` : ""}${
         e.my_group ? ` · you're in a group of ${e.field.filter((x) => x.group === e.my_group).length}` : ""}</span></div>
+      ${groupBox(e)}
       ${d.admin ? adminBox(e) : ""}
     </div>`).join("") || '<div class="card muted">No playing dates in the coming week.</div>'}
     ${d.later ? `<p class="muted small">${d.later} later date(s) are on the Schedule page.</p>` : ""}`;
@@ -1031,8 +1191,28 @@ async function signupView(v) {
   }));
   v.querySelectorAll("[data-etee]").forEach((sel) => (sel.onchange = () =>
     changeTee(sel, sel.dataset.etee, sel.dataset.gid, sel.closest("tr").firstElementChild.textContent)));
+  const sizeOf = (box) => Number(box?.querySelector("input:checked")?.value || 1);
+  const partnersOf = (box) => [...box.querySelectorAll("[data-partner]")].filter((s) => !s.hidden);
+  v.querySelectorAll("[data-group]").forEach((box) => {
+    const update = () => {
+      const n = sizeOf(box);
+      box.querySelectorAll("[data-partner]").forEach((s) => { s.hidden = Number(s.dataset.partner) > n; if (s.hidden) s.value = ""; });
+      $("p", box).hidden = n === 1;
+      const chosen = partnersOf(box).map((s) => s.value).filter(Boolean);  // nobody twice
+      box.querySelectorAll("[data-partner] option").forEach((o) => (o.disabled = !!o.value && chosen.includes(o.value) && !o.selected));
+      v.querySelector(`[data-join="${box.dataset.group}"]`).textContent = n === 1 ? "Sign up" : `Sign up ${GROUP_SIZE[n].toLowerCase()}`;
+    };
+    box.onchange = update; update();
+  });
   v.querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => busy(b, async () => {
     const tee = v.querySelector(`[data-mytee="${b.dataset.join}"]`);
+    const box = v.querySelector(`[data-group="${b.dataset.join}"]`), n = sizeOf(box);
+    if (n > 1) {
+      const ids = partnersOf(box).map((s) => Number(s.value)).filter(Boolean);
+      if (ids.length !== n - 1) throw new Error(`Choose ${n - 1} other player${n > 2 ? "s" : ""}, or a smaller group`);
+      await api(`/api/events/${b.dataset.join}/group-signup`, { method: "POST", json: { golfer_ids: ids, tee_id: tee ? Number(tee.value) : null } });
+      toast(`Your ${GROUP_SIZE[n].toLowerCase()} is signed up`); return go("signup");
+    }
     const [r] = await api(`/api/events/${b.dataset.join}/registrations`, { method: "POST", json: tee ? { tee_id: Number(tee.value) } : {} });
     toast(r.status === "waitlist" ? "The field is full: you're on the waiting list" : "You're signed up"); go("signup"); })));
   v.querySelectorAll("[data-leave]").forEach((b) => (b.onclick = () => confirm("Cancel your sign-up for this date?") && busy(b, async () => {
@@ -1269,8 +1449,17 @@ async function rulesView(v) {
   const sk = r.skins, q = r.quota, gp = r.game_payout;
   v.innerHTML = `<h2>Competition rules <span class="pill">version ${r.version}</span></h2>
     <p class="muted small">Changes apply to future playing dates only. Each event keeps a snapshot, so April results never change when July rules do.</p>
-    <div class="card"><h3 style="margin-top:0">Dogfight points</h3>
-      <div class="grid">${ptsKeys.map(([k, l]) => `<label>${l}<input type="number" data-pt="${k}" value="${p[k]}"></label>`).join("")}
+    <div class="card"><h3 style="margin-top:0">Dogfight</h3>
+      <label>Scoring<select id="dfMethod"><option value="make_points">108 minus the score, with points to make</option>
+        <option value="per_hole">Points for each hole</option></select></label>
+      <div id="dfMake"><p class="small muted">Points = 108 − gross score + bonuses. Each player's score is the points over their points to make
+        (Quota on the Roster page). Only players who make their points can win game money, and each flight has its own pool.</p>
+        <div class="grid"><label>Bonus for a birdie<input type="number" id="dfBirdie" value="${r.dogfight.birdie_bonus ?? 1}"></label>
+        <label>Bonus for an eagle or better<input type="number" id="dfEagle" value="${r.dogfight.eagle_bonus ?? 2}"></label>
+        <label>A flight: points to make at least<input type="number" id="dfCut" value="${r.dogfight.flight_cutoff ?? 28}"></label></div>
+        <label>Tees flighted together, one group per line (other tees get their own flights)
+          <textarea id="dfTees" rows="3">${esc((r.dogfight.flight_tees || [["White", "Blue"], ["Silver"]]).map((g) => g.join(", ")).join("\n"))}</textarea></label></div>
+      <div class="grid" id="dfHole">${ptsKeys.map(([k, l]) => `<label>${l}<input type="number" data-pt="${k}" value="${p[k]}"></label>`).join("")}
       <label>Hole scoring basis<select id="dfBasis"><option value="gross">Gross</option><option value="net">Net handicap</option></select></label></div></div>
     <div class="card"><h3 style="margin-top:0">Points quota</h3><div class="grid">
       <label>Method<select id="qMethod">${["manual", "fixed", "handicap_based", "rolling_average", "season_average", "performance"].map((m) => `<option>${m}</option>`).join("")}</select></label>
@@ -1301,6 +1490,9 @@ async function rulesView(v) {
         <textarea id="divs" rows="5">${esc(r.divisions.map((d) => `${d.name}, ${d.minimum ?? ""}, ${d.maximum ?? ""}`).join("\n"))}</textarea></label></div>
     ${admin ? '<button class="primary" id="saveRules">Save rules</button>' : '<p class="muted">Only league administrators can change rules.</p>'}`;
   const setSel = (id, val) => ($("#" + id).value = String(val));
+  setSel("dfMethod", r.dogfight.method || "per_hole");
+  const showMethod = () => { const make = $("#dfMethod").value === "make_points"; $("#dfMake").hidden = !make; $("#dfHole").hidden = make; };
+  $("#dfMethod").onchange = showMethod; showMethod();
   setSel("dfBasis", r.dogfight.scoring_basis); setSel("qMethod", q.method || "manual"); setSel("skBasis", sk.scoring_basis || "gross");
   setSel("skMin", sk.minimum_qualifying || "birdie"); setSel("skField", sk.field || "all"); setSel("skW", sk.weighting || "equal");
   setSel("skCarry", !!sk.carryover); setSel("gpBasis", r.game_payout_basis); setSel("gpMode", gp.mode || "percent");
@@ -1313,7 +1505,9 @@ async function rulesView(v) {
       .map(([name, mn, mx]) => ({ name, minimum: mn === "" || mn == null ? null : Number(mn), maximum: mx === "" || mx == null ? null : Number(mx) }));
     try {
       const out = await api(`/api/organizations/${S.org}/rules`, { method: "PUT", json: {
-        dogfight: { points, scoring_basis: $("#dfBasis").value },
+        dogfight: { points, scoring_basis: $("#dfBasis").value, method: $("#dfMethod").value, birdie_bonus: num("dfBirdie"),
+          eagle_bonus: num("dfEagle"), flight_cutoff: num("dfCut"),
+          flight_tees: $("#dfTees").value.split("\n").map((l) => l.split(",").map((x) => x.trim()).filter(Boolean)).filter((g) => g.length) },
         quota: { method: $("#qMethod").value, base_points: num("qBase"), rolling_rounds: num("qRoll"), max_adjustment: num("qMax"),
           min_quota: num("qMin"), max_quota: num("qMaxQ") },
         skins: { scoring_basis: $("#skBasis").value, minimum_qualifying: $("#skMin").value, field: $("#skField").value,
@@ -1331,6 +1525,39 @@ async function rulesView(v) {
 /* ---------------- calendar playing schedule ---------------- */
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const toLocalInput = (d) => String(d).slice(0, 16);
+const GAMES = [["dogfight", "Dogfight"], ["net_stroke", "Net stroke play"], ["gross_stroke", "Gross stroke play"], ["stableford", "Stableford"]];
+const gameName = (code) => (GAMES.find(([c]) => c === code) || [code, code])[1];
+
+/* Type of game and shotgun switches used when dates are scheduled. p is the id prefix ("rs" or "sd"). */
+function playOptions(p) {
+  return `<div class="play-options"><div class="row"><span class="small">Type of game</span>${segmented(`${p}Game`, GAMES, "dogfight")}</div>
+    <label class="switch"><input type="checkbox" role="switch" id="${p}Shotgun"><span>Shotgun start</span></label>
+    <div id="${p}Holes" hidden><label class="small row">Number of groups <input id="${p}Groups" type="number" min="1" max="36" value="4" style="width:5rem"></label>
+      <div class="start-holes" id="${p}HoleList"></div>
+      <p class="muted small">Choose each group's starting hole. Groups on the same hole become A and B. Extra groups take the next open holes, and you can still change any hole on League Day.</p></div></div>`;
+}
+function bindPlayOptions(p, holesOnCourse) {
+  if (!$(`#${p}Shotgun`)) return;
+  const draw = () => {
+    $(`#${p}Holes`).hidden = !$(`#${p}Shotgun`).checked;
+    const old = [...document.querySelectorAll(`#${p}HoleList select`)].map((s) => Number(s.value));
+    const count = holesOnCourse(), n = Math.min(36, Math.max(1, Number($(`#${p}Groups`).value) || 1));
+    $(`#${p}HoleList`).innerHTML = Array.from({ length: n }, (_, i) => {
+      const at = old[i] && old[i] <= count ? old[i] : (i % count) + 1;
+      return `<label class="small row">Group ${i + 1}<select aria-label="Starting hole for group ${i + 1}">${Array.from({ length: count }, (_, h) =>
+        `<option value="${h + 1}" ${h + 1 === at ? "selected" : ""}>Hole ${h + 1}</option>`).join("")}</select></label>`;
+    }).join("");
+  };
+  $(`#${p}Shotgun`).onchange = $(`#${p}Groups`).onchange = draw;
+  $(`#${p}Course`).addEventListener("change", draw);
+  draw();
+}
+function readPlayOptions(p) {
+  const shotgun = $(`#${p}Shotgun`).checked;
+  return { start_type: shotgun ? "shotgun" : "tee_times",
+    start_holes: shotgun ? [...document.querySelectorAll(`#${p}HoleList select`)].map((s) => Number(s.value)) : null,
+    competitions: [{ competition_type: $(`input[name="${p}Game"]:checked`).value, is_money_game: true }] };
+}
 
 async function scheduleView(v) {
   if (!S.org) return (v.innerHTML = '<div class="card">Create or join a league first.</div>');
@@ -1346,8 +1573,9 @@ async function scheduleView(v) {
   let month = "";
   const rows = events.map((e) => {
     const m = new Date(e.start_at).toLocaleString([], { month: "long", year: "numeric" });
-    const head = m !== month ? `<tr><th colspan="6" style="background:var(--tint);color:var(--green)">${esc((month = m))}</th></tr>` : "";
+    const head = m !== month ? `<tr><th colspan="7" style="background:var(--tint);color:var(--green)">${esc((month = m))}</th></tr>` : "";
     return head + `<tr data-ev="${e.id}"><td>${esc(when(e.start_at))}</td><td>${esc(e.name)}</td><td class="hide-sm">${esc(e.course)}</td>
+      <td class="hide-sm">${esc(e.games.map(gameName).join(", "))}${e.start_type === "shotgun" ? ' <span class="pill">Shotgun</span>' : ""}</td>
       <td>${esc(e.status)}</td><td class="num">${e.registered}</td>
       <td>${admin && editable(e) ? `<button class="small" data-edit="${e.id}">Change</button> <button class="small" data-delev="${e.id}">Delete</button>`
         : admin && e.status === "cancelled" ? `<button class="small" data-delev="${e.id}">Delete</button>` : ""}</td></tr>`;
@@ -1365,18 +1593,16 @@ async function scheduleView(v) {
         <select id="rsDay">${WEEKDAYS.map((d, i) => `<option value="${i}">${d}</option>`).join("")}</select>
         <input id="rsTime" type="time" value="08:00">
         <select id="rsCourse">${courseOpts}</select><select id="rsTee">${teeOpts(courses[0].id)}</select>
-        <select id="rsGame"><option value="dogfight">Dogfight</option><option value="net_stroke">Net stroke play</option>
-          <option value="gross_stroke">Gross stroke play</option><option value="stableford">Stableford</option></select>
       </div>
+      ${playOptions("rs")}
       <label style="margin-top:.5rem">Skip dates (holidays), comma separated YYYY-MM-DD<input id="rsSkip" placeholder="2027-05-31, 2027-07-05"></label>
       <div class="row" style="margin-top:.5rem"><button class="primary" id="rsCreate">Create schedule</button></div>
     </div>
     <div class="card"><h3 style="margin-top:0">Add a single playing date</h3><div class="row">
       <input id="sdName" placeholder="Name" value="League Day"><input id="sdStart" type="datetime-local">
       <select id="sdCourse">${courseOpts}</select><select id="sdTee">${teeOpts(courses[0].id)}</select>
-      <select id="sdGame"><option value="dogfight">Dogfight</option><option value="net_stroke">Net stroke play</option>
-        <option value="gross_stroke">Gross stroke play</option><option value="stableford">Stableford</option></select>
-      <button class="primary" id="sdAdd">Add date</button></div></div>` : ""}
+      </div>${playOptions("sd")}
+      <div class="row" style="margin-top:.5rem"><button class="primary" id="sdAdd">Add date</button></div></div>` : ""}
     ${schedules.length ? `<h3>Recurring schedules</h3><div class="card scroll"><table>
       <tr><th>Name</th><th>Day</th><th>Time</th><th class="hide-sm">Course</th><th class="num">Upcoming</th>${admin ? "<th></th>" : ""}</tr>
       ${schedules.map((s) => `<tr><td>${esc(s.name)}</td>
@@ -1387,11 +1613,12 @@ async function scheduleView(v) {
           <button class="small" data-rsdel="${s.id}">Delete</button></td>` : ""}</tr>`).join("")}</table>
       <p class="muted small">Changes move every upcoming date that hasn't started. Played dates are never changed.</p></div>` : ""}
     <h3>Playing dates <button data-dl="/api/me/calendar.ics" data-name="golfleagueiq.ics">My calendar (.ics)</button></h3>
-    <div class="card scroll"><table><tr><th>When</th><th>Name</th><th class="hide-sm">Course</th><th>Status</th><th class="num">Registered</th><th></th></tr>
-      ${rows || '<tr><td colspan="6" class="muted">No playing dates yet.</td></tr>'}</table></div>`;
+    <div class="card scroll"><table><tr><th>When</th><th>Name</th><th class="hide-sm">Course</th><th class="hide-sm">Game</th><th>Status</th><th class="num">Registered</th><th></th></tr>
+      ${rows || '<tr><td colspan="7" class="muted">No playing dates yet.</td></tr>'}</table></div>`;
   if (!admin) return;
   const pairTee = (c, t) => { if ($(c)) $(c).onchange = () => ($(t).innerHTML = teeOpts($(c).value)); };
   pairTee("#rsCourse", "#rsTee"); pairTee("#sdCourse", "#sdTee");
+  ["rs", "sd"].forEach((p) => bindPlayOptions(p, () => courses.find((c) => c.id === Number($(`#${p}Course`).value))?.holes.length || 18));
   if ($("#rsSeason")) {
     const toggle = () => ($("#rsNewSeason").hidden = $("#rsSeason").value !== "new");
     $("#rsSeason").onchange = toggle; toggle();
@@ -1409,14 +1636,14 @@ async function scheduleView(v) {
     const r = await api(`/api/organizations/${S.org}/schedules`, { method: "POST", json: {
       name: $("#rsName").value, season_id: Number(seasonId), weekday: Number($("#rsDay").value), start_time: $("#rsTime").value,
       course_id: Number($("#rsCourse").value), tee_id: Number($("#rsTee").value), skip_dates: skip,
-      competitions: [{ competition_type: $("#rsGame").value, is_money_game: true }] } });
+      ...readPlayOptions("rs") } });
     toast(`Created ${r.events_created} playing dates`); go("schedule");
   });
   if ($("#sdAdd")) $("#sdAdd").onclick = guard(async () => {
     if (!$("#sdStart").value) throw new Error("Choose a date and time");
     await api(`/api/organizations/${S.org}/events`, { method: "POST", json: {
       name: $("#sdName").value, start_at: $("#sdStart").value, course_id: Number($("#sdCourse").value), tee_id: Number($("#sdTee").value),
-      competitions: [{ competition_type: $("#sdGame").value, is_money_game: true }] } });
+      ...readPlayOptions("sd") } });
     toast("Playing date added"); go("schedule");
   });
   v.querySelectorAll("[data-rssave]").forEach((b) => (b.onclick = guard(async () => {
@@ -1443,7 +1670,7 @@ async function scheduleView(v) {
   v.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = async () => {
     const ev = await api(`/api/events/${b.dataset.edit}`);
     const tr = v.querySelector(`tr[data-ev="${ev.id}"]`);
-    tr.insertAdjacentHTML("afterend", `<tr class="editrow"><td colspan="6"><div class="row">
+    tr.insertAdjacentHTML("afterend", `<tr class="editrow"><td colspan="7"><div class="row">
       <input id="edName" value="${esc(ev.name)}"><input id="edStart" type="datetime-local" value="${esc(toLocalInput(ev.start_at))}">
       <select id="edCourse">${courseOpts}</select><select id="edTee"></select>
       <input id="edMax" type="number" min="1" placeholder="Max players" value="${ev.max_players ?? ""}" size="5">

@@ -10,7 +10,7 @@
 body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 /* golf course scene: pale behind the pages, stronger on the sign-in screen */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .7;
-  background: url(/static/course.svg?v=17) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
+  background: url(/static/course.svg?v=18) right bottom / max(100%, 900px) auto no-repeat, linear-gradient(#e6f1f5, #f3f8f4 55%); }
 body:has(#login:not([hidden]))::before { opacity: 1; background-size: max(100%, 1300px) auto, auto; }
 .topbar { display: flex; gap: .75rem; align-items: center; padding: 0 1rem; height: var(--bar); background: var(--mown), var(--green); color: #fff;
   position: sticky; top: 0; z-index: 5; }
@@ -133,6 +133,35 @@ details summary { cursor: pointer; color: var(--green); }
 .field-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .25rem .75rem; }
 .field-pick label { flex-direction: row; align-items: center; gap: .4rem; color: var(--ink); font-size: .95rem; padding: .2rem 0; }
 .field-pick input { width: 1.1rem; height: 1.1rem; margin: 0; }
+/* pop-out menu, switches, group assignment */
+.popout { position: relative; }
+.popout-menu { position: absolute; left: 0; top: calc(100% + .35rem); z-index: 3; background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+  padding: .5rem .8rem; box-shadow: 0 8px 28px rgba(31,81,48,.2); width: max-content; max-width: calc(100vw - 2rem); }
+.popout-row { display: flex; gap: .3rem 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: .4rem 0; }
+.popout-row + .popout-row { border-top: 1px solid var(--line); }
+.popout-row button { padding: .35rem .6rem; }
+label.row { flex-direction: row; }
+.switch { flex-direction: row; align-items: center; gap: .6rem; color: var(--ink); font-size: 1rem; font-weight: 600; cursor: pointer; width: fit-content; }
+.switch input { appearance: none; flex: none; width: 2.7rem; height: 1.5rem; margin: 0; padding: 0; border: 0; border-radius: 99px; background: #87938b; position: relative; cursor: pointer; transition: background .15s; }
+.switch input::after { content: ""; position: absolute; top: .18rem; left: .18rem; width: 1.14rem; height: 1.14rem; border-radius: 50%; background: #fff; transition: left .15s; }
+.switch input:checked { background: var(--green); } .switch input:checked::after { left: 1.38rem; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
+.seg label { display: block; position: relative; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.seg span { display: block; padding: .5rem .8rem; color: var(--ink); font-size: .92rem; }
+.seg input:checked + span { background: var(--green); color: #fff; }
+.seg input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: -3px; border-radius: 8px; }
+.play-options { display: grid; gap: .75rem; margin-top: .8rem; }
+.start-holes { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: .4rem .8rem; margin-top: .5rem; }
+.start-holes label { justify-content: space-between; }
+.group-signup { margin-top: .75rem; } .group-signup .partners { margin-top: .5rem; }
+.assign-bar { margin-bottom: .75rem; }
+.assign label:not(.assign-all), .assign-all { flex-direction: row; align-items: center; gap: .45rem; color: var(--ink); font-size: .95rem; padding: .25rem 0; cursor: pointer; }
+.assign-all { border-bottom: 1px solid var(--line); margin-bottom: .2rem; }
+.assign input { width: 1.1rem; height: 1.1rem; margin: 0; flex: none; }
+.fix input.changed { border-color: var(--gold); background: #fdf6e3; font-weight: 700; }
+@media (max-width: 640px) { .row:has(> .popout) { position: relative; } .popout { position: static; } .popout-menu { right: 0; width: auto; max-width: none; } }
+.fix input { appearance: textfield; width: 2.15rem; } .fix input::-webkit-inner-spin-button { display: none; }
 .slides-stage { display: grid; grid-template-columns: auto 1fr auto; gap: .6rem; align-items: center; }
 .slides-stage img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--tint); border: 1px solid var(--line); border-radius: 6px; }
 .slides-stage > button { font-size: 1.6rem; line-height: 1; padding: .6rem .8rem; }

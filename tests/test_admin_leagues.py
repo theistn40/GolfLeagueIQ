@@ -36,6 +36,7 @@ def test_delete_a_league_with_its_history(client, db, admin, course_payload):
     for oid in (keep, gone):
         for i in range(3):
             client.post(f"/api/organizations/{oid}/members", headers=admin, json={"first_name": f"P{i}", "last_name": "X", "email": f"p{i}@example.com"})
+    client.put(f"/api/organizations/{gone}/rules", headers=admin, json={"dogfight": {"method": "per_hole"}})
     c = client.post("/api/courses", headers=admin, json=course_payload).json()
     ids = [m["golfer_id"] for m in client.get(f"/api/organizations/{gone}/members", headers=admin).json()]
     e = client.post(f"/api/organizations/{gone}/events", headers=admin, json={"name": "Day", "course_id": c["id"], "tee_id": c["tees"][0]["id"], "start_at": "2030-05-04T08:00:00"}).json()["id"]

@@ -18,7 +18,7 @@ from ..models import (
 from ..security import audit
 
 DEFAULT_RULES = {
-    "dogfight": DogfightConfig.from_dict({}).to_dict(),
+    "dogfight": DogfightConfig.from_dict({"method": "make_points"}).to_dict(),
     "quota": {"method": "manual"},
     "skins": {"scoring_basis": "gross", "minimum_qualifying": "birdie", "carryover": False,
               "weighting": "equal", "max_strokes_per_hole": 1, "field": "all"},
@@ -123,7 +123,7 @@ def update_rules(session: Session, org: Organization, actor: Golfer, changes: di
     warnings: list[str] = []
     # validate through the engine config classes so bad settings never reach an event
     if "dogfight" in changes:
-        changes["dogfight"] = DogfightConfig.from_dict(changes["dogfight"]).to_dict()
+        changes["dogfight"] = DogfightConfig.from_dict({**(rules.dogfight or {}), **changes["dogfight"]}).to_dict()
     if "quota" in changes:
         QuotaConfig.from_dict(changes["quota"])
     if "skins" in changes:

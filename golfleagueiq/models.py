@@ -280,6 +280,8 @@ class Event(TimestampMixin, Base):
     start_at: Mapped[datetime] = mapped_column(DateTime)  # local time at the course
     registration_deadline: Mapped[datetime | None] = mapped_column(DateTime)
     start_type: Mapped[str] = mapped_column(String(20), default="tee_times")  # tee_times | shotgun
+    # shotgun holes chosen when the date was scheduled: the first group starts on the first hole listed, and so on
+    start_holes: Mapped[list | None] = mapped_column(JSON)
     tee_interval_minutes: Mapped[int] = mapped_column(Integer, default=10)
     status: Mapped[str] = mapped_column(String(20), default="registration_open")
     rules_version: Mapped[int] = mapped_column(Integer, default=1)

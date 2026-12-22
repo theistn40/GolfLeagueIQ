@@ -15,6 +15,7 @@ scheduled -> registration_open -> locked -> live -> calculated -> approved -> cl
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, time, timedelta, timezone
 
 from fastapi import HTTPException
@@ -32,7 +33,7 @@ from ..engine.skins import SkinsConfig, calculate_skins
 from ..engine.statistics import tally_to_par
 from ..engine.types import HoleInfo, PlayerRound
 from ..models import (
-    CompetitionResult, CourseTee, Event, EventCompetition, EventRegistration, FinancialTransaction, Golfer,
+    CompetitionResult, CourseTee, Event, EventCompetition, EventRegistration, FinancialTransaction, GolfCourse, Golfer,
     HoleScore, Organization, OrganizationMembership, Pairing, PayoutRecord, PlayerStatistic, PrizePool,
     QuotaHistory, Round, SkinsResultRow,
 )
@@ -75,6 +76,12 @@ def snapshot_settings(org: Organization, overrides: dict | None) -> dict:
 def create_event(session: Session, org: Organization, actor: Golfer, data: dict) -> Event:
     competitions = data.pop("competitions", None) or [{"competition_type": "dogfight", "is_money_game": True}]
     settings = snapshot_settings(org, data.pop("settings", None))
+    if data.get("start_holes"):
+        count = len(session.get(GolfCourse, data["course_id"]).holes)
+        if data.get("start_type") != "shotgun":
+            data["start_holes"] = None
+        elif not all(1 <= h <= count for h in data["start_holes"]):
+            raise HTTPException(400, f"Starting holes must be 1 to {count}")
     event = Event(organization_id=org.id, settings=settings, rules_version=settings["rules_version"], **data)
     session.add(event)
     session.flush()
@@ -83,8 +90,9 @@ def create_event(session: Session, org: Organization, actor: Golfer, data: dict)
         if code not in REGISTRY:
             raise HTTPException(400, f"Unknown competition type {code!r}")
         cfg = c.get("config") or (settings["dogfight"] if code == "dogfight" else {})
+        flighted = code == "dogfight" and DogfightConfig.from_dict(cfg).make_points
         session.add(EventCompetition(event_id=event.id, competition_type=code, config=cfg,
-                                     by_division=c.get("by_division", True),
+                                     by_division=flighted or c.get("by_division", True),
                                      is_money_game=c.get("is_money_game", False)))
     audit(session, org.id, actor, "create", "event", event.id, {"name": event.name})
     return event
@@ -170,6 +178,36 @@ def _tidy_groups(event: Event) -> None:
             r.play_with = None
 
 
+def _new_group_key() -> str:
+    return f"g{secrets.token_hex(6)}"
+
+
+def group_sign_up(session: Session, event: Event, golfer_id: int, partner_ids: list[int], tee_id: int | None = None) -> list[int]:
+    """A player signs up a twosome, threesome or foursome in one step. Partners not signed up yet are signed up
+    on their own roster tees. Returns the partners this added. All of them get a place, or nobody does."""
+    _require_status(event, "scheduled", "registration_open")
+    partners = list(dict.fromkeys(p for p in partner_ids if p != golfer_id))
+    if not 1 <= len(partners) <= PLAYING_GROUP_MAX - 1:
+        raise HTTPException(400, f"Choose 1 to {PLAYING_GROUP_MAX - 1} players to play with")
+    confirmed = {r.golfer_id: r for r in event.registrations if r.status == "confirmed"}
+    for gid in (golfer_id, *partners):
+        if gid in confirmed and confirmed[gid].play_with:
+            who = "You are" if gid == golfer_id else f"{confirmed[gid].golfer.full_name} is"
+            raise HTTPException(409, f"{who} already in a group for this date")
+    new = [gid for gid in partners if gid not in confirmed]
+    joining = len(new) + (golfer_id not in confirmed)
+    if event.max_players is not None and len(confirmed) + joining > event.max_players:
+        left = max(event.max_players - len(confirmed), 0)
+        raise HTTPException(409, f"Only {left} place{'' if left == 1 else 's'} left on this date: there is no room for your whole group")
+    if golfer_id not in confirmed:
+        register(session, event, [golfer_id], tee_id=tee_id)
+    if new:
+        register(session, event, new)
+    session.flush()
+    set_playing_group(session, event, golfer_id, partners)
+    return new
+
+
 def set_playing_group(session: Session, event: Event, golfer_id: int, partner_ids: list[int]) -> list[int]:
     """A signed-up player picks up to 3 other signed-up players to play with. Anyone in the group can change
     it; players left out of the new list leave the group. An empty list leaves the group."""
@@ -181,14 +219,18 @@ def set_playing_group(session: Session, event: Event, golfer_id: int, partner_id
     partners = list(dict.fromkeys(p for p in partner_ids if p != golfer_id))
     if len(partners) > PLAYING_GROUP_MAX - 1:
         raise HTTPException(400, f"A group is at most {PLAYING_GROUP_MAX} players: choose up to {PLAYING_GROUP_MAX - 1} others")
-    key = me.play_with or f"g{golfer_id}"
+    if not partners:  # leave the group; the others stay together
+        me.play_with = None
+        _tidy_groups(event)
+        return []
+    key = me.play_with or _new_group_key()
     for p in partners:
         reg = confirmed.get(p)
         if reg is None:
             raise HTTPException(409, "Everyone in your group must be signed up for this date")
         if reg.play_with not in (None, key):
             raise HTTPException(409, f"{reg.golfer.full_name} is already in another group")
-    keep = {golfer_id, *partners} if partners else set()
+    keep = {golfer_id, *partners}
     for r in event.registrations:
         if r.play_with == key and r.golfer_id not in keep:
             r.play_with = None
@@ -248,7 +290,8 @@ TEE_CHANGEABLE = ("scheduled", "registration_open", "locked", "live")
 
 def set_player_tee(session: Session, event: Event, reg: EventRegistration, tee_id: int | None, actor: Golfer) -> CourseTee:
     """Change one golfer's tees for this date. Once handicaps are locked, that golfer's course and playing
-    handicap are worked out again for the new tees; their quota and division stay as locked."""
+    handicap are worked out again for the new tees; their quota and division stay as locked, except that
+    a Dogfight flighted by tees moves them to the flight for the new tees."""
     if event.status not in TEE_CHANGEABLE:
         raise HTTPException(409, "Results have been calculated: tees can no longer change")
     check_tee(event, tee_id)
@@ -256,14 +299,30 @@ def set_player_tee(session: Session, event: Event, reg: EventRegistration, tee_i
     tee = player_tee(session, event, reg)
     if event.status in ("locked", "live") and reg.status == "confirmed":
         _set_handicap(event, reg, tee)
+        set_flight(session, event, reg)
     audit(session, event.organization_id, actor, "tee", "event_registration", reg.id, {"golfer_id": reg.golfer_id, "tee": tee.name})
     return tee
+
+
+def flighted_dogfight(event: Event) -> DogfightConfig | None:
+    """The Dogfight rules when this date plays one with points to make and flights, else None."""
+    cfg = DogfightConfig.from_dict(event.settings.get("dogfight"))
+    return cfg if cfg.make_points and any(c.competition_type == "dogfight" for c in event.competitions) else None
+
+
+def set_flight(session: Session, event: Event, reg: EventRegistration) -> None:
+    """Put a player in the flight for their tees and points to make (Dogfight with points to make only)."""
+    cfg = flighted_dogfight(event)
+    if cfg:
+        reg.division = cfg.flight(player_tee(session, event, reg).name, reg.quota or 0)
 
 
 def _freeze(session: Session, event: Event, regs: list[EventRegistration]) -> None:
     """Fix the day-of-play handicap, quota and division of these confirmed players."""
     s = event.settings
     qcfg = QuotaConfig.from_dict(s.get("quota"))
+    flighted = flighted_dogfight(event)
+    missing = []
     for reg in regs:
         m = _membership(session, event, reg.golfer_id)
         index = m.league_handicap if (s.get("use_league_handicap") and m.league_handicap is not None) else reg.golfer.handicap_index
@@ -275,8 +334,17 @@ def _freeze(session: Session, event: Event, regs: list[EventRegistration]) -> No
             q = initial_quota(qcfg, reg.course_handicap)
             if q is not None:
                 m.points_quota = q
+        if m.points_quota is None and flighted:
+            missing.append(reg.golfer.full_name)
         reg.quota = m.points_quota if m.points_quota is not None else 0
         reg.division = m.division
+    if missing:
+        raise HTTPException(409, "Enter the points to make (Quota on the Roster page) before the Dogfight is locked. "
+                                 f"Missing for: {', '.join(sorted(missing))}")
+    if flighted:
+        for r in regs:
+            set_flight(session, event, r)
+        return
     basis = s.get("division_basis", "handicap")
     ranges = [div_engine.DivisionRange(**d) for d in s.get("divisions", [])]
     if ranges and basis in ("handicap", "quota"):
@@ -314,16 +382,22 @@ def set_auto_flights(session: Session, event: Event, count: int, basis: str, nam
 
 # ---------------- step 7: pairings ----------------
 
+def _start_plan(event: Event, groups: list[list[int]]) -> list[pair_engine.TeeAssignment]:
+    """Tee times, or a shotgun start: on the holes chosen when the date was scheduled, else group 1 on hole 1 and so on."""
+    if event.start_type != "shotgun":
+        return pair_engine.assign_tee_times(groups, event.start_at, event.tee_interval_minutes)
+    if event.start_holes:
+        return pair_engine.shotgun_from_plan(groups, event.start_at, event.start_holes, len(event.course.holes))
+    return pair_engine.assign_shotgun(groups, event.start_at, len(event.course.holes))
+
+
 def generate_pairings(session: Session, event: Event, mode: str, seed: int | None, group_size: int = 4) -> list[Pairing]:
     _require_status(event, "locked")
     confirmed = [r for r in event.registrations if r.status == "confirmed"]
     vals = {r.golfer_id: float(r.handicap_index if r.handicap_index is not None else 54) for r in confirmed}
     together = [[r.golfer_id for r in g] for g in requested_groups(event)]
     groups = pair_engine.make_groups(vals, mode=mode, max_size=group_size, seed=seed, together=together)
-    if event.start_type == "shotgun":
-        assignments = pair_engine.assign_shotgun(groups, event.start_at, len(event.course.holes))
-    else:
-        assignments = pair_engine.assign_tee_times(groups, event.start_at, event.tee_interval_minutes)
+    assignments = _start_plan(event, groups)
     session.execute(delete(Pairing).where(Pairing.event_id == event.id))
     out = []
     for a in assignments:
@@ -380,11 +454,7 @@ def set_start_type(session: Session, event: Event, start_type: str) -> None:
     _require_status(event, *START_CHANGEABLE)
     event.start_type = start_type
     groups = pairings_for(session, event.id)
-    if start_type == "shotgun":
-        plan = pair_engine.assign_shotgun([p.golfer_ids for p in groups], event.start_at, len(event.course.holes))
-    else:
-        plan = pair_engine.assign_tee_times([p.golfer_ids for p in groups], event.start_at, event.tee_interval_minutes)
-    for p, a in zip(groups, plan):
+    for p, a in zip(groups, _start_plan(event, [p.golfer_ids for p in groups])):
         p.tee_time, p.starting_hole, p.starting_label = a.tee_time, a.starting_hole, a.starting_label
 
 
@@ -417,6 +487,74 @@ def remove_from_groups(session: Session, event: Event, golfer_id: int) -> None:
 
 def pairings_for(session: Session, event_id: int) -> list[Pairing]:
     return list(session.scalars(select(Pairing).where(Pairing.event_id == event_id).order_by(Pairing.group_number)))
+
+
+def assign_group(session: Session, event: Event, actor: Golfer, golfer_ids: list[int], to: str) -> None:
+    """The administrator moves players (one, or a twosome or threesome together) into a group before play starts.
+
+    Before the pairings are made this changes who plays together, and the pairings keep those groups whole.
+    Once they are made it moves players between the pairings themselves. ``to`` is a group, "new" or "none"."""
+    _require_status(event, "scheduled", "registration_open", "locked")
+    movers = list(dict.fromkeys(golfer_ids))
+    confirmed = {r.golfer_id: r for r in event.registrations if r.status == "confirmed"}
+    if not movers or any(g not in confirmed for g in movers):
+        raise HTTPException(409, "Choose players who are signed up for this date")
+    groups = pairings_for(session, event.id)
+    if groups:
+        _move_between_pairings(session, event, groups, movers, to)
+    else:
+        if to == "none":
+            key = None
+        elif to == "new":
+            if len(movers) < 2:
+                raise HTTPException(400, "Choose two or more players for a new group")
+            key = _new_group_key()
+        elif any(r.play_with == to for r in confirmed.values()):
+            key = to
+        else:
+            raise HTTPException(404, "Group not found")
+        if key:
+            _check_room({g for g, r in confirmed.items() if r.play_with == key}, movers)
+        for g in movers:
+            confirmed[g].play_with = key
+        _tidy_groups(event)
+    audit(session, event.organization_id, actor, "assign_group", "event", event.id, {"golfer_ids": movers, "to": to})
+
+
+def _check_room(members: set[int], movers: list[int]) -> None:
+    if len(members | set(movers)) > PLAYING_GROUP_MAX:
+        raise HTTPException(409, f"A group is at most {PLAYING_GROUP_MAX} players: move someone out of it first")
+
+
+def _move_between_pairings(session: Session, event: Event, groups: list[Pairing], movers: list[int], to: str) -> None:
+    target = next((p for p in groups if str(p.group_number) == to), None)
+    if target is None and to != "new":
+        raise HTTPException(404, "Group not found")
+    _check_room(set(target.golfer_ids) if target else set(), movers)
+    last = max(groups, key=lambda p: p.group_number)
+    for p in list(groups):
+        if p is target or not set(p.golfer_ids) & set(movers):
+            continue
+        p.golfer_ids = [g for g in p.golfer_ids if g not in movers]
+        if not p.golfer_ids:
+            groups.remove(p)
+            session.delete(p)
+        elif p.scorekeeper_id not in p.golfer_ids:
+            p.scorekeeper_id = p.golfer_ids[0]
+    if target:
+        target.golfer_ids = [*target.golfer_ids, *(g for g in movers if g not in target.golfer_ids)]
+    else:
+        shotgun = event.start_type == "shotgun"
+        used = {p.starting_hole for p in groups}
+        hole = next((h for h in range(1, len(event.course.holes) + 1) if h not in used), 1) if shotgun else 1
+        late = last.tee_time and not shotgun
+        target = Pairing(event_id=event.id, group_number=last.group_number + 1, golfer_ids=movers, scorekeeper_id=movers[0],
+                         tee_time=last.tee_time + timedelta(minutes=event.tee_interval_minutes) if late else last.tee_time,
+                         starting_hole=hole, starting_label=str(hole))
+        session.add(target)
+        groups.append(target)
+    if event.start_type == "shotgun":
+        _relabel(groups)
 
 
 # ---------------- step 8: live play ----------------
@@ -525,14 +663,15 @@ def scorecard(session: Session, event: Event, golfer_id: int) -> dict:
     from ..engine.handicap import strokes_per_hole
     strokes = strokes_per_hole(reg.playing_handicap or 0, holes, cfg.max_strokes_per_hole)
     net = net_scores(pr.gross, pr.playing_handicap, holes, cfg.max_strokes_per_hole) if pr else {}
-    pts = score_round(pr, holes, cfg).hole_points if pr else {}
+    scored = score_round(pr, holes, cfg) if pr else None
+    pts = scored.hole_points if scored else {}
     return {
         "golfer_id": golfer_id, "name": reg.golfer.full_name, "division": reg.division,
         "playing_handicap": reg.playing_handicap, "quota": reg.quota, "tee_id": tee.id, "tee": tee.name,
         "holes": [{"hole": h.number, "par": h.par, "stroke_index": h.stroke_index, "yardage": h.yardage,
                    "strokes": strokes.get(h.number, 0), "gross": pr.gross.get(h.number) if pr else None,
                    "net": net.get(h.number), "points": pts.get(h.number)} for h in holes],
-        "total_points": sum(pts.values()),
+        "total_points": scored.earned if scored else 0,
     }
 
 
@@ -643,12 +782,14 @@ def calculate(session: Session, event: Event, actor: Golfer) -> dict:
             comp, engine = money_comp
             rule = PayoutRule.from_dict(s.get("game_payout"))
             entrants = [p for p in player_rounds(session, event, "game")]
-            by_div = s.get("game_payout_basis", "division") == "division"
+            dogfight = flighted_dogfight(event) if comp.competition_type == "dogfight" else None
+            by_div = dogfight is not None or s.get("game_payout_basis", "division") == "division"
             groups = engine.results(entrants, holes, by_division=by_div)
             for div, rows in groups.items():
                 gross_pool = s["game_fee_cents"] * len(rows)
                 collected += gross_pool
-                standings = [Standing(r.player_id, r.position) for r in rows if r.player_id is not None]
+                standings = [Standing(r.player_id, r.position) for r in rows if r.player_id is not None
+                             and (dogfight is None or r.score >= 0)]  # a player has to make their points to win
                 pp = pay_standings(gross_pool, standings, rule)
                 pools.append(pp)
                 pool = PrizePool(event_id=event.id, organization_id=event.organization_id, kind="game",
@@ -718,6 +859,48 @@ def approve(session: Session, event: Event, actor: Golfer) -> dict:
     audit(session, event.organization_id, actor, "approve", "event", event.id,
           {"payout_total_cents": sum(p.amount_cents for p in payouts)})
     return {"approved_payouts": len(payouts), "total_cents": sum(p.amount_cents for p in payouts)}
+
+
+def correct_scores(session: Session, event: Event, actor: Golfer, entries: list[dict]) -> dict:
+    """An administrator changes scores after the results were approved. Results, skins and payouts are worked
+    out again and stay approved; every old and new score is kept in the audit log."""
+    _require_status(event, "approved")
+    par_by = {h.number: h.par for h in event.course.holes}
+    names = {r.golfer_id: r.golfer.full_name for r in event.registrations if r.status == "confirmed"}
+    changes = []
+    for e in entries:
+        gid, hole, gross = e["golfer_id"], e["hole"], e["gross"]
+        if hole not in par_by:
+            raise HTTPException(400, f"Hole {hole} is not on this course")
+        if not 1 <= gross <= par_by[hole] + 10:
+            raise HTTPException(400, f"Implausible score {gross} on hole {hole}")
+        rnd = _round(session, event, gid) if gid in names else None
+        if rnd is None:
+            raise HTTPException(400, f"Golfer {gid} has no round in this event")
+        hs = next((s for s in rnd.scores if s.hole_number == hole), None)
+        if hs and hs.gross == gross:
+            continue
+        changes.append({"golfer_id": gid, "name": names[gid], "hole": hole, "old": hs.gross if hs else None, "new": gross})
+        if hs:
+            hs.gross, hs.entered_by, hs.client_timestamp = gross, actor.id, datetime.now(timezone.utc)
+        else:
+            rnd.scores.append(HoleScore(hole_number=hole, gross=gross, entered_by=actor.id,
+                                        client_timestamp=datetime.now(timezone.utc)))
+    before = {r["golfer_id"]: r["total_cents"] for r in payout_report(session, event)}
+    if not changes:
+        return {"changes": [], "payout_changes": [], "incomplete_rounds": []}
+    audit(session, event.organization_id, actor, "correct_scores", "event", event.id, {"changes": changes})
+    session.flush()
+    event.status = "calculated"
+    result = calculate(session, event, actor)
+    session.flush()
+    approve(session, event, actor)
+    session.flush()
+    after = {r["golfer_id"]: r["total_cents"] for r in payout_report(session, event)}
+    moved = [{"golfer_id": g, "name": names.get(g, "?"), "old_cents": before.get(g, 0), "new_cents": after.get(g, 0)}
+             for g in {**before, **after} if before.get(g, 0) != after.get(g, 0)]
+    return {"changes": changes, "payout_changes": sorted(moved, key=lambda m: m["name"]),
+            "incomplete_rounds": result["incomplete_rounds"]}
 
 
 def payout_report(session: Session, event: Event) -> list[dict]:

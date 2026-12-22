@@ -45,7 +45,7 @@ def seed(play: bool = False) -> None:
         {"name": "B Division", "minimum": 10.0, "maximum": 15.9},
         {"name": "C Division", "minimum": 16.0, "maximum": 54.0},
     ]
-    org.rules.dogfight = {**org.rules.dogfight, "scoring_basis": "gross"}
+    org.rules.dogfight = {**org.rules.dogfight, "scoring_basis": "gross", "method": "per_hole"}
     org.rules.quota = {"method": "performance", "increase_factor": 0.5, "decrease_factor": 0.5, "max_adjustment": 2}
 
     fac = GolfFacility(name="Pine Valley Municipal", city="Springfield", address="100 Fairway Dr",
